@@ -1,0 +1,547 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { runInNewContext } from 'node:vm'
+
+const context = {}
+runInNewContext(readFileSync(new URL('../dist/gl-matrix-min.js', import.meta.url), 'utf8'), context)
+globalThis.glMatrix = context.glMatrix
+
+const { default: MovableModel } = await import('../src/webgl/model/game/movableModel.js')
+const { default: ShipModel } = await import('../src/webgl/model/game/shipModel.js')
+const { default: BattleModel } = await import('../src/webgl/model/game/battleModel.js')
+const { default: BuildingModel } = await import('../src/webgl/model/game/buildingModel.js')
+const { default: CenterModel } = await import('../src/webgl/model/game/centerModel.js')
+const { default: ResourceModel } = await import('../src/webgl/model/game/resourceModel.js')
+const { default: PathFinding } = await import('../src/webgl/pathFinding.js')
+const { default: updateMovements } = await import('../src/webgl/movement.js')
+const { createResourceShuttle } = await import('../src/webgl/resourceShuttle.js')
+const { default: BotAI } = await import('../src/webgl/botAI.js')
+const { firstObstacleHit } = await import('../src/webgl/collision.js')
+const { default: installCommands } = await import('../src/webgl/commands.js')
+
+function mover(position, radius = 0.3) {
+    const model = Object.create(MovableModel.prototype)
+    Object.assign(model, {
+        position: [...position], model: glMatrix.mat4.create(),
+        path: [], pathIndex: 0, speed: 5, collisionRadius: radius,
+        rotationY: 0, pitch: 0, roll: 0, targetRoll: 0,
+        avoidanceAngle: 0, avoidanceClearTime: 0, flightVelocity: glMatrix.vec3.create(),
+        movementVelocity: [0, 0],
+        turnSpeed: Math.PI * 2, shuttlePaths: null, shuttleTargets: null,
+        shuttleLegIndex: 0, resourceModel: null, resourceStationIndex: null,
+        isGathering: false, gatheredResources: null, gatherRequestId: 0,
+        isPlayerControlled: false, attackTarget: null, attackRange: 0,
+        pathRetryTime: 0, pathBlockedWarning: false,
+        trafficProgressPath: null, trafficBestDistance: 0, trafficWaitTime: 0,
+    })
+    return model
+}
+
+function obstacle(type, position, halfSize = 1) {
+    const model = Object.create(type.prototype)
+    Object.assign(model, {
+        position,
+        bbox: { min: [-halfSize, -halfSize, -halfSize], max: [halfSize, halfSize, halfSize] },
+    })
+    return model
+}
+
+function update(models, dt, pathFinding = new PathFinding()) {
+    updateMovements(models, dt, null, {}, new Map(), pathFinding)
+}
+
+function isOutside(model, staticModel) {
+    const margin = model.collisionRadius + 0.05 - 1e-5
+    const x = model.position[0] - staticModel.position[0]
+    const z = model.position[2] - staticModel.position[2]
+    return x <= staticModel.bbox.min[0] - margin || x >= staticModel.bbox.max[0] + margin ||
+        z <= staticModel.bbox.min[2] - margin || z >= staticModel.bbox.max[2] + margin
+}
+
+test('replans an existing route when a building or resource appears', () => {
+    for (const type of [BuildingModel, ResourceModel]) {
+        const ship = mover([-5, 0, 0])
+        ship.setPath([[5, 0, 0]])
+        const block = obstacle(type, [0, 0, 0])
+        const pathFinding = new PathFinding()
+        for (let frame = 0; frame < 500 && ship.path.length; frame++) {
+            update([ship, block], 0.05, pathFinding)
+            assert.ok(isOutside(ship, block), `collision at ${ship.position}`)
+        }
+        assert.ok(Math.hypot(ship.position[0] - 5, ship.position[2]) < 1e-4)
+        assert.equal(ship.path.length, 0)
+    }
+})
+
+test('a large step cannot tunnel through a static obstacle', () => {
+    const ship = mover([-4, 0, 0])
+    ship.setPath([[4, 0, 0]])
+    const block = obstacle(BuildingModel, [0, 0, 0])
+    update([ship, block], 1)
+    assert.ok(isOutside(ship, block))
+})
+
+test('crossing units cannot tunnel through one another', () => {
+    const first = mover([-3, 0, 0])
+    const second = mover([0, 0, -3])
+    first.setPath([[3, 0, 0]])
+    second.setPath([[0, 0, 3]])
+    const firstStart = [...first.position]
+    const secondStart = [...second.position]
+    update([first, second], 1)
+    const x = firstStart[0] - secondStart[0]
+    const z = firstStart[2] - secondStart[2]
+    const dx = first.position[0] - firstStart[0] - second.position[0] + secondStart[0]
+    const dz = first.position[2] - firstStart[2] - second.position[2] + secondStart[2]
+    const squaredSpeed = dx * dx + dz * dz
+    const time = squaredSpeed ? Math.max(0, Math.min(1, -(x * dx + z * dz) / squaredSpeed)) : 0
+    assert.ok(Math.hypot(x + dx * time, z + dz * time) >= 0.68 - 1e-5)
+})
+
+test('opposing units navigate around each other and a building', () => {
+    const first = mover([-6, 0, 0])
+    const second = mover([6, 0, 0])
+    const block = obstacle(BuildingModel, [0, 0, 0])
+    first.setPath([[6, 0, 0]])
+    second.setPath([[-6, 0, 0]])
+    const pathFinding = new PathFinding()
+    for (let frame = 0; frame < 1000 && (first.path.length || second.path.length); frame++) {
+        update([first, second, block], 0.05, pathFinding)
+        assert.ok(isOutside(first, block))
+        assert.ok(isOutside(second, block))
+        assert.ok(Math.hypot(first.position[0] - second.position[0],
+            first.position[2] - second.position[2]) >= 0.68 - 1e-5)
+    }
+    assert.equal(first.path.length, 0, `first ${first.position} velocity ${first.movementVelocity} avoidance ${first.avoidanceAngle} target ${first.path[first.pathIndex]}; second ${second.position} velocity ${second.movementVelocity}`)
+    assert.equal(second.path.length, 0, `second ${second.position} target ${second.path[second.pathIndex]}`)
+    assert.ok(first.position[0] > 5.9)
+    assert.ok(second.position[0] < -5.9)
+})
+
+test('ships approaching an intersection from four directions all get through', () => {
+    const ships = [
+        mover([-6, 0, 0]), mover([6, 0, 0]),
+        mover([0, 0, -6]), mover([0, 0, 6]),
+    ]
+    const destinations = [[6, 0, 0], [-6, 0, 0], [0, 0, 6], [0, 0, -6]]
+    for (let i = 0; i < ships.length; i++) ships[i].setPath([destinations[i]])
+    const pathFinding = new PathFinding()
+    for (let frame = 0; frame < 1000 && ships.some((ship) => ship.path.length); frame++) {
+        update(ships, 0.05, pathFinding)
+        for (let i = 0; i < ships.length; i++) {
+            for (let j = i + 1; j < ships.length; j++) {
+                assert.ok(Math.hypot(
+                    ships[i].position[0] - ships[j].position[0],
+                    ships[i].position[2] - ships[j].position[2]
+                ) >= 0.68 - 1e-5)
+            }
+        }
+    }
+    for (let i = 0; i < ships.length; i++) {
+        assert.equal(ships[i].path.length, 0, `ship ${i} at ${ships[i].position}`)
+        assert.ok(Math.hypot(
+            ships[i].position[0] - destinations[i][0],
+            ships[i].position[2] - destinations[i][2]
+        ) < 0.01)
+    }
+})
+
+test('a group approaching a crowded crossing does not deadlock', () => {
+    const ships = Array.from({ length: 8 }, (_, index) => {
+        const angle = index * Math.PI / 4
+        const ship = mover([7 * Math.cos(angle), 0, 7 * Math.sin(angle)])
+        ship.setPath([[-7 * Math.cos(angle), 0, -7 * Math.sin(angle)]])
+        return ship
+    })
+    const pathFinding = new PathFinding()
+    for (let frame = 0; frame < 1200 && ships.some((ship) => ship.path.length); frame++) {
+        update(ships, 0.05, pathFinding)
+    }
+    for (let i = 0; i < ships.length; i++) {
+        assert.equal(ships[i].path.length, 0, `ship ${i} at ${ships[i].position}`)
+    }
+})
+
+test('ships can pass a stopped unit beside a building', () => {
+    const parked = mover([0, 0, -1.7])
+    const ships = [mover([-5, 0, -1.7]), mover([-6, 0, -1.7])]
+    for (const ship of ships) ship.setPath([[5, 0, -1.7]])
+    const block = obstacle(BuildingModel, [0, 0, 0])
+    const pathFinding = new PathFinding()
+    for (let frame = 0; frame < 1000 && ships.some((ship) => ship.path.length); frame++) {
+        update([parked, ...ships, block], 0.05, pathFinding)
+        for (const ship of ships) {
+            assert.ok(isOutside(ship, block))
+            assert.ok(Math.hypot(ship.position[0] - parked.position[0],
+                ship.position[2] - parked.position[2]) >= 0.68 - 1e-5)
+        }
+    }
+    for (const ship of ships) {
+        assert.equal(ship.path.length, 0, `ship at ${ship.position}`)
+    }
+})
+
+test('a ship finds another route when a stopped ship blocks a narrow passage', () => {
+    const ship = mover([-5, 0, 0])
+    ship.setPath([[5, 0, 0]])
+    const parked = mover([0, 0, 0])
+    const top = obstacle(BuildingModel, [0, 0, 1.65])
+    const bottom = obstacle(BuildingModel, [0, 0, -1.65])
+    top.bbox = bottom.bbox = { min: [-2, -1, -1], max: [2, 1, 1] }
+    const pathFinding = new PathFinding()
+    for (let frame = 0; frame < 1000 && ship.path.length; frame++) {
+        update([ship, parked, top, bottom], 0.05, pathFinding)
+        assert.ok(isOutside(ship, top))
+        assert.ok(isOutside(ship, bottom))
+        assert.ok(Math.hypot(ship.position[0] - parked.position[0],
+            ship.position[2] - parked.position[2]) >= 0.68 - 1e-5)
+    }
+    assert.equal(ship.path.length, 0, `ship at ${ship.position} target ${ship.path[ship.pathIndex]}`)
+    assert.ok(ship.position[0] > 4.99)
+})
+
+test('a ship can turn back out of a cul-de-sac before reaching its goal', () => {
+    const ship = mover([0, 0, 0])
+    ship.setPath([[0, 0, 5]])
+    const top = obstacle(BuildingModel, [0, 0, 1.5])
+    top.bbox = { min: [-2, -1, -0.3], max: [2, 1, 0.3] }
+    const left = obstacle(BuildingModel, [-2, 0, -0.3])
+    const right = obstacle(BuildingModel, [2, 0, -0.3])
+    left.bbox = right.bbox = { min: [-0.3, -1, -1.5], max: [0.3, 1, 1.5] }
+    const walls = [top, left, right]
+    const pathFinding = new PathFinding()
+    for (let frame = 0; frame < 1000 && ship.path.length; frame++) {
+        update([ship, ...walls], 0.05, pathFinding)
+        for (const wall of walls) assert.ok(isOutside(ship, wall))
+    }
+    assert.equal(ship.path.length, 0, `ship at ${ship.position} target ${ship.path[ship.pathIndex]}`)
+    assert.ok(Math.hypot(ship.position[0], ship.position[2] - 5) < 0.01)
+})
+
+test('traffic detours preserve an active shuttle leg', () => {
+    const ship = mover([-5, 0, 0])
+    const parked = mover([0, 0, 0])
+    const top = obstacle(BuildingModel, [0, 0, 1.65])
+    const bottom = obstacle(BuildingModel, [0, 0, -1.65])
+    top.bbox = bottom.bbox = { min: [-2, -1, -1], max: [2, 1, 1] }
+    const resource = { releaseStation() {} }
+    const paths = [[[5, 0, 0]], [[-5, 0, 0]], [[5, 0, 0]]]
+    ship.setShuttlePaths(paths, resource, 0, [])
+    const originalPath = ship.path
+    const pathFinding = new PathFinding()
+    for (let frame = 0; frame < 1000 && ship.shuttleLegIndex === 0; frame++) {
+        update([ship, parked, top, bottom], 0.05, pathFinding)
+        assert.ok(isOutside(ship, top) && isOutside(ship, bottom))
+    }
+    assert.equal(ship.shuttleLegIndex, 1)
+    assert.notEqual(ship.shuttlePaths[0], originalPath)
+    assert.ok(ship.position[0] > 4.99)
+})
+
+test('a nearby parked ship does not cancel a reachable destination', () => {
+    const ship = mover([0.5, 0, 0.48])
+    const parked = mover([0, 0, 0])
+    ship.setPath([[1, 0, 0]])
+    const pathFinding = new PathFinding()
+    for (let frame = 0; frame < 300 && ship.path.length; frame++) {
+        update([ship, parked], 0.05, pathFinding)
+        assert.ok(Math.hypot(ship.position[0] - parked.position[0],
+            ship.position[2] - parked.position[2]) >= 0.68 - 1e-5)
+    }
+    assert.equal(ship.path.length, 0)
+    assert.ok(Math.hypot(ship.position[0] - 1, ship.position[2]) < 0.01,
+        `ship stopped at ${ship.position}`)
+})
+
+test('automatic flight accelerates and brakes smoothly on a clear route', () => {
+    const ship = mover([0, 0, 0])
+    ship.setPath([[10, 0, 0]])
+    const positions = [[...ship.position]]
+    const dt = 0.05
+    for (let frame = 0; frame < 200 && ship.path.length; frame++) {
+        update([ship], dt)
+        positions.push([...ship.position])
+    }
+    assert.equal(ship.path.length, 0)
+    const speeds = positions.slice(1).map((position, index) =>
+        Math.hypot(position[0] - positions[index][0], position[2] - positions[index][2]) / dt
+    )
+    assert.ok(speeds[0] < ship.speed * 0.5, `starting speed ${speeds[0]}`)
+    assert.ok(speeds.at(-1) < ship.speed * 0.5, `arrival speed ${speeds.at(-1)}`)
+    for (let i = 1; i < speeds.length; i++) {
+        assert.ok(Math.abs(speeds[i] - speeds[i - 1]) <= 0.9,
+            `speed changed from ${speeds[i - 1]} to ${speeds[i]}`)
+    }
+})
+
+test('changing course gradually redirects the ship velocity', () => {
+    const ship = mover([0, 0, 0])
+    ship.setPath([[10, 0, 0]])
+    const pathFinding = new PathFinding()
+    for (let frame = 0; frame < 20; frame++) update([ship], 0.05, pathFinding)
+    ship.setPath([[ship.position[0], 0, 10]])
+    for (let frame = 0; frame < 40; frame++) {
+        const previous = [...ship.movementVelocity]
+        update([ship], 0.05, pathFinding)
+        assert.ok(Math.hypot(
+            ship.movementVelocity[0] - previous[0],
+            ship.movementVelocity[1] - previous[1]
+        ) <= 0.51)
+    }
+    assert.ok(ship.position[2] > 1)
+})
+
+test('a ship keeps moving through visible waypoints around an obstacle', () => {
+    const ship = mover([-5, 0, 0])
+    const block = obstacle(BuildingModel, [0, 0, 0])
+    const pathFinding = new PathFinding()
+    const path = pathFinding.findPath(ship.position, [5, 0, 0], [block], ship.collisionRadius)
+    assert.ok(path.length > 1)
+    ship.setPath(path.map(([x, z]) => [x, 0, z]))
+    let speedAfterTurn = 0
+    for (let frame = 0; frame < 600 && ship.path.length; frame++) {
+        const oldIndex = ship.pathIndex
+        update([ship, block], 0.05, pathFinding)
+        assert.ok(isOutside(ship, block))
+        if (ship.pathIndex > oldIndex && ship.path.length) {
+            speedAfterTurn = Math.hypot(...ship.movementVelocity)
+        }
+    }
+    assert.equal(ship.path.length, 0)
+    assert.ok(speedAfterTurn > 1, `speed at intermediate waypoint was ${speedAfterTurn}`)
+})
+
+test('a ship reaches its destination at typical frame rates', () => {
+    for (const dt of [1 / 30, 1 / 60, 1 / 144]) {
+        const ship = mover([0, 0, 0])
+        ship.setPath([[10, 0, 0]])
+        const pathFinding = new PathFinding()
+        for (let time = 0; time < 12 && ship.path.length; time += dt) {
+            update([ship], dt, pathFinding)
+        }
+        assert.equal(ship.path.length, 0, `not arrived at ${dt} seconds/frame: ${ship.position}`)
+        assert.ok(Math.abs(ship.position[0] - 10) < 1e-4)
+    }
+})
+
+test('blocked destination is retried when the obstacle disappears', () => {
+    const ship = mover([-4, 0, 0])
+    const block = obstacle(BuildingModel, [4, 0, 0])
+    ship.setPath([[4, 0, 0]])
+    const pathFinding = new PathFinding()
+    const warnings = []
+    const warn = console.warn
+    console.warn = (message) => warnings.push(message)
+    try {
+        for (let frame = 0; frame < 60; frame++) {
+            update([ship, block], 0.05, pathFinding)
+            assert.ok(isOutside(ship, block))
+        }
+    } finally {
+        console.warn = warn
+    }
+    assert.equal(warnings.length, 1)
+    assert.ok(ship.path.length)
+    for (let frame = 0; frame < 100 && ship.path.length; frame++) {
+        update([ship], 0.05, pathFinding)
+    }
+    assert.equal(ship.path.length, 0)
+    assert.ok(Math.abs(ship.position[0] - 4) < 1e-4)
+})
+
+test('pathfinding accepts safe endpoints near an obstacle even when their grid cell is blocked', () => {
+    const block = obstacle(ResourceModel, [0, 0, 0])
+    const pathFinding = new PathFinding()
+    const start = [-1.4, 0, 0]
+    const goal = [4, 0, 0]
+    const path = pathFinding.findPath(start, goal, [block], 0.3)
+    assert.ok(path)
+    assert.deepEqual(path[path.length - 1], [4, 0])
+})
+
+test('pathfinding can route around a thin obstacle within one grid cell', () => {
+    const block = obstacle(BuildingModel, [0, 0, 0], 0.02)
+    const path = new PathFinding().findPath([-0.15, 0, 0], [0.15, 0, 0], [block])
+    assert.ok(path)
+    assert.ok(path.length > 1)
+    assert.deepEqual(path[path.length - 1], [0.15, 0])
+})
+
+test('player flight is swept against obstacles and can fly above them', () => {
+    const block = obstacle(BuildingModel, [0, 0, 0])
+    const ship = mover([-4, 0, 0])
+    ship.flightVelocity[0] = 10
+    ship.updatePlayerFlight({}, 1, [block])
+    assert.ok(ship.position[0] <= -1.35)
+    assert.equal(ship.flightVelocity[0], 0)
+
+    const highShip = mover([-4, 3, 0])
+    highShip.flightVelocity[0] = 10
+    highShip.updatePlayerFlight({}, 1, [block])
+    assert.ok(highShip.position[0] > 0)
+})
+
+test('player flight slides along a building instead of stopping completely', () => {
+    const block = obstacle(BuildingModel, [0, 0, 0])
+    const ship = mover([-2, 0, -0.5])
+    ship.flightVelocity[0] = 5
+    ship.flightVelocity[2] = 2
+    ship.updatePlayerFlight({}, 0.5, [block])
+    assert.ok(ship.position[0] <= -1.35)
+    assert.ok(ship.position[2] > -0.5)
+    assert.equal(ship.flightVelocity[0], 0)
+    assert.ok(ship.flightVelocity[2] > 0)
+})
+
+test('attack orders keep the target building as a navigation obstacle', () => {
+    const ship = mover([-5, 0, 0])
+    Object.setPrototypeOf(ship, BattleModel.prototype)
+    ship.group = 'player'
+    const target = obstacle(BuildingModel, [0, 0, 0])
+    Object.assign(target, { group: 'enemy', health: 100, collisionRadius: Math.SQRT2 })
+    let command
+    installCommands({
+        canvas: { addEventListener: (name, handler) => { if (name === 'contextmenu') command = handler } },
+        models: [ship, target],
+        getSelectedModels: () => [ship],
+        intersect: { get: () => ({ model: target }) },
+        projection: null,
+        camera: { getViewMatrix: () => null },
+        pathFinding: new PathFinding(),
+        getCanvasPixel: () => [0, 0],
+        getGroundPoint: () => null,
+        playerGroup: 'player',
+    })
+    command({ preventDefault() {} })
+    assert.equal(ship.attackTarget, target)
+    assert.ok(ship.path.length)
+    let start = ship.position
+    for (const point of ship.path) {
+        assert.equal(firstObstacleHit(
+            [start[0], start[2]], [point[0], point[2]],
+            [target], ship.collisionRadius, 0.05
+        ), null)
+        start = point
+    }
+})
+
+test('resource shuttle routes avoid both its resource and its center', () => {
+    const ship = mover([-5, 0, 5])
+    const resource = obstacle(ResourceModel, [0, 0, 0])
+    resource.stations = [{ index: 0, direction: [-1, 0], owner: null }]
+    const center = obstacle(BuildingModel, [5, 0, 0])
+    const shuttle = createResourceShuttle(ship, resource, center, new PathFinding(), [resource, center])
+    assert.ok(shuttle)
+    ship.shuttlePaths = shuttle.shuttlePaths
+    ship.shuttleLegIndex = 0
+    ship.path = shuttle.shuttlePaths[0]
+    const pathFinding = new PathFinding()
+    for (let frame = 0; frame < 500 && ship.shuttleLegIndex === 0; frame++) {
+        update([ship, resource, center], 0.05, pathFinding)
+        assert.ok(isOutside(ship, resource))
+        assert.ok(isOutside(ship, center))
+    }
+    assert.equal(ship.shuttleLegIndex, 1)
+})
+
+test('a mining ship gathers, delivers and repeats its shuttle', async () => {
+    const ship = mover([-5, 0, 5])
+    Object.setPrototypeOf(ship, ShipModel.prototype)
+    ship.group = 'player'
+    const resource = obstacle(ResourceModel, [0, 0, 0])
+    resource.stations = [{ index: 0, direction: [-1, 0], owner: null }]
+    resource.gather = async () => ({ steel: 5 })
+    const center = obstacle(CenterModel, [5, 0, 0])
+    center.group = 'player'
+    const stats = { steel: 0 }
+    const pathFinding = new PathFinding()
+    const shuttle = createResourceShuttle(ship, resource, center, pathFinding, [resource, center])
+    assert.ok(shuttle)
+    assert.ok(resource.reserveStation(ship, shuttle.stationIndex))
+    ship.setShuttlePaths(shuttle.shuttlePaths, resource, shuttle.stationIndex, [resource, center])
+    for (let frame = 0; frame < 1000 && stats.steel === 0; frame++) {
+        updateMovements([ship, resource, center], 0.05, center, stats, new Map(), pathFinding)
+        await Promise.resolve()
+        assert.ok(isOutside(ship, resource))
+        assert.ok(isOutside(ship, center))
+    }
+    assert.equal(stats.steel, 5)
+    assert.equal(ship.shuttleLegIndex, 2)
+    assert.equal(resource.stations[0].owner, ship)
+    ship.setPath([])
+    assert.equal(resource.stations[0].owner, null)
+})
+
+test('multiple mining ships repeatedly share routes without getting stuck', async () => {
+    const resource = obstacle(ResourceModel, [0, 0, 0])
+    resource.stations = Array.from({ length: 8 }, (_, index) => ({
+        index, direction: [Math.cos(index * Math.PI / 4), Math.sin(index * Math.PI / 4)], owner: null,
+    }))
+    resource.gather = async () => ({ steel: 1 })
+    const center = obstacle(CenterModel, [8, 0, 0])
+    center.group = 'player'
+    const ships = [mover([3, 0, 3]), mover([4, 0, 3]), mover([5, 0, 3])]
+    const pathFinding = new PathFinding()
+    const reservedStations = new Set()
+    const reservedResourcePoints = []
+    const reservedCenterPoints = []
+    for (const ship of ships) {
+        ship.group = 'player'
+        Object.setPrototypeOf(ship, ShipModel.prototype)
+        const shuttle = createResourceShuttle(ship, resource, center, pathFinding, [resource, center], {
+            reservedStations, reservedResourcePoints, reservedCenterPoints,
+            candidateOffsets: [0, -0.8, 0.8, -1.6, 1.6, -2.4, 2.4],
+            slotSpacing: 0.76,
+        })
+        assert.ok(shuttle)
+        assert.ok(resource.reserveStation(ship, shuttle.stationIndex))
+        reservedStations.add(shuttle.stationIndex)
+        reservedResourcePoints.push(shuttle.resourcePoint)
+        reservedCenterPoints.push(shuttle.centerPoint)
+        ship.setShuttlePaths(shuttle.shuttlePaths, resource, shuttle.stationIndex, [resource, center])
+    }
+    const deliveries = new Map(ships.map((ship) => [ship, 0]))
+    for (const ship of ships) {
+        const gather = ship.gatherResources
+        ship.gatherResources = function () {
+            deliveries.set(this, deliveries.get(this) + 1)
+            gather.call(this)
+        }
+    }
+    const stats = { steel: 0 }
+    for (let frame = 0; frame < 1600 && [...deliveries.values()].some((count) => count < 3); frame++) {
+        updateMovements([...ships, resource, center], 0.05, center, stats, new Map(), pathFinding)
+        await Promise.resolve()
+    }
+    for (const ship of ships) {
+        assert.ok(deliveries.get(ship) >= 3, `ship at ${ship.position} made ${deliveries.get(ship)} trips`)
+    }
+})
+
+test('bot mining routes include its own endpoints and other buildings', () => {
+    const ship = mover([-5, 0, 5])
+    Object.setPrototypeOf(ship, ShipModel.prototype)
+    ship.group = 'bot'
+    const resource = obstacle(ResourceModel, [0, 0, 0])
+    resource.group = 'bot'
+    resource.stations = [{ index: 0, direction: [-1, 0], owner: null }]
+    const center = obstacle(CenterModel, [6, 0, 0])
+    center.group = 'bot'
+    const building = obstacle(BuildingModel, [3, 0, 0], 0.6)
+    const obstacles = [resource, center, building]
+    const bot = new BotAI('bot', [ship], 'player')
+    bot.dispatchMiningShips(0, [ship, ...obstacles], new PathFinding())
+    assert.ok(ship.shuttlePaths)
+    for (let leg = 0; leg < ship.shuttlePaths.length; leg++) {
+        let start = leg === 0 ? ship.position :
+            ship.shuttlePaths[leg - 1][ship.shuttlePaths[leg - 1].length - 1]
+        for (const point of ship.shuttlePaths[leg]) {
+            assert.equal(firstObstacleHit(
+                [start[0], start[2]], [point[0], point[2]],
+                obstacles, ship.collisionRadius, 0.05
+            ), null)
+            start = point
+        }
+    }
+})

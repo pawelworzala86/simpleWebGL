@@ -1,10 +1,12 @@
 import MovableModel from './model/game/movableModel.js'
+import { getStaticObstacles } from './collision.js'
 
 export class Controls{
-    constructor(canvas, camera, getSelectedModels){
+    constructor(canvas, camera, getSelectedModels, getModels){
         let isRotating = false;
         this.camera = camera;
         this.getSelectedModels = getSelectedModels;
+        this.getModels = getModels;
         this.controlledModel = null;
         
         this.movementKeys = new Set([
@@ -77,12 +79,25 @@ export class Controls{
     }
     processInput(dt) {
         if (this.camera.mode === 'TPP') {
+            const models = this.getModels()
+            const obstacles = [
+                ...getStaticObstacles(models),
+                ...models.filter((model) =>
+                    model instanceof MovableModel && model !== this.controlledModel
+                ).map((model) => ({
+                    position: model.position,
+                    bbox: {
+                        min: Array(3).fill(-model.collisionRadius),
+                        max: Array(3).fill(model.collisionRadius),
+                    },
+                })),
+            ]
             this.controlledModel.updatePlayerFlight({
                 forward: Number(this.keys.has('KeyW')) - Number(this.keys.has('KeyS')),
                 strafe: Number(this.keys.has('KeyD')) - Number(this.keys.has('KeyA')),
                 lift: Number(this.keys.has('KeyE')) - Number(this.keys.has('KeyQ')),
                 boost: this.keys.has('ShiftLeft') || this.keys.has('ShiftRight'),
-            }, dt);
+            }, dt, obstacles);
             return;
         }
 

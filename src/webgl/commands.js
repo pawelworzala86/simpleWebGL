@@ -4,6 +4,7 @@ import MovableModel, {
     createPathfindingObstacle,
 } from './model/game/movableModel.js'
 import ResourceModel from './model/game/resourceModel.js'
+import { getStaticObstacles } from './collision.js'
 import {
     createResourceShuttle,
     getApproachPoint,
@@ -13,7 +14,6 @@ export default function installCommands({
     canvas,
     models,
     modelsToSelect,
-    constModels,
     getSelectedModels,
     intersect,
     projection,
@@ -33,7 +33,7 @@ export default function installCommands({
                 !selectedModels.includes(other))
             .map(createPathfindingObstacle)
         return [
-            ...constModels.filter((other) => other !== excludedModel),
+            ...getStaticObstacles(models),
             ...movingObstacles,
         ]
     }
@@ -90,7 +90,7 @@ export default function installCommands({
         for (let index = 0; index < selectedModels.length; index++) {
             const model = selectedModels[index]
             const slotOffset = (index - (selectedModels.length - 1) / 2) * slotSpacing
-            const obstacles = constModels
+            const obstacles = getStaticObstacles(models)
             const candidateOffsets = [slotOffset]
             for (let offsetStep = 1; offsetStep <= selectedModels.length; offsetStep++) {
                 candidateOffsets.push(
@@ -285,6 +285,7 @@ export default function installCommands({
                     getPathfindingObstacles(selectedModels[i]),
                     selectedModels[i].collisionRadius
                 )
+            if (!path) console.warn('Cannot create a path for a selected movable model.')
             selectedModels[i].setPath(path ? path.map(([x, z]) =>
                 vec3.fromValues(x, selectedModels[i].position[1], z)
             ) : [])

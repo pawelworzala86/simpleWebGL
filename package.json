@@ -5,6 +5,7 @@
   "main": "rollup.config.js",
   "scripts": {
     "build": "npx rollup -c",
+    "test": "node --test",
     "server": "node server.js"
   },
   "repository": {

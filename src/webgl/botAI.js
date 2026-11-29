@@ -3,6 +3,7 @@ import MovableModel from './model/game/movableModel.js'
 import BuildingModel from './model/game/buildingModel.js'
 import CenterModel from './model/game/centerModel.js'
 import ResourceModel from './model/game/resourceModel.js'
+import { getStaticObstacles } from './collision.js'
 import { createResourceShuttle } from './resourceShuttle.js'
 import Player from './player.js'
 
@@ -105,11 +106,7 @@ export class BotAI extends Player {
                 const point = path[path.length - 1]
                 return [point[0], point[1], point[2]]
             })
-        const obstacles = worldModels.filter((model) =>
-            (model instanceof CenterModel || model instanceof ResourceModel) &&
-            model !== center &&
-            model !== resource
-        )
+        const obstacles = getStaticObstacles(worldModels)
 
         for (let index = 0; index < miners.length; index++) {
             const ship = miners[index]

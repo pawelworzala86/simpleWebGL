@@ -39,18 +39,35 @@ export class PathFinding {
             }
 
             return {
-                minX: minX - this.clearance - halfCell - moverRadius,
-                maxX: maxX + this.clearance + halfCell + moverRadius,
-                minZ: minZ - this.clearance - halfCell - moverRadius,
-                maxZ: maxZ + this.clearance + halfCell + moverRadius,
+                minX: minX - this.clearance - moverRadius,
+                maxX: maxX + this.clearance + moverRadius,
+                minZ: minZ - this.clearance - moverRadius,
+                maxZ: maxZ + this.clearance + moverRadius,
             }
         })
+        const gridBounds = bounds.map((obstacle) => ({
+            minX: obstacle.minX - halfCell,
+            maxX: obstacle.maxX + halfCell,
+            minZ: obstacle.minZ - halfCell,
+            maxZ: obstacle.maxZ + halfCell,
+        }))
+        const startPoint = [start[0], start[2]]
+        const goalPoint = [goal[0], goal[2]]
+        const pointBlocked = (point) => bounds.some((obstacle) =>
+            point[0] >= obstacle.minX && point[0] <= obstacle.maxX &&
+            point[1] >= obstacle.minZ && point[1] <= obstacle.maxZ
+        )
+        if (pointBlocked(startPoint) || pointBlocked(goalPoint)) return null
+        const segmentBlocked = (from, to) => bounds.some((obstacle) =>
+            this.segmentIntersectsObstacle(from, to, obstacle)
+        )
+        if (!segmentBlocked(startPoint, goalPoint)) return [goalPoint]
 
         let minX = Math.min(start[0], goal[0])
         let maxX = Math.max(start[0], goal[0])
         let minZ = Math.min(start[2], goal[2])
         let maxZ = Math.max(start[2], goal[2])
-        for (const obstacle of bounds) {
+        for (const obstacle of gridBounds) {
             minX = Math.min(minX, obstacle.minX)
             maxX = Math.max(maxX, obstacle.maxX)
             minZ = Math.min(minZ, obstacle.minZ)
@@ -66,24 +83,23 @@ export class PathFinding {
         const startZ = Math.round((start[2] - originZ) / this.cellSize)
         const goalX = Math.round((goal[0] - originX) / this.cellSize)
         const goalZ = Math.round((goal[2] - originZ) / this.cellSize)
-        const startIndex = startZ * width + startX
         const goalIndex = goalZ * width + goalX
-        const isBlocked = (x, z) => bounds.some((obstacle) => {
+        const gridStartIndex = startZ * width + startX
+        const startIndex = gridStartIndex === goalIndex ? cellCount : gridStartIndex
+        const isBlocked = (x, z) => gridBounds.some((obstacle) => {
             const worldX = originX + x * this.cellSize
             const worldZ = originZ + z * this.cellSize
             return worldX >= obstacle.minX && worldX <= obstacle.maxX &&
                 worldZ >= obstacle.minZ && worldZ <= obstacle.maxZ
         })
 
-        if (isBlocked(startX, startZ) || isBlocked(goalX, goalZ)) return null
-
-        const costs = new Float64Array(cellCount)
+        const costs = new Float64Array(cellCount + 1)
         costs.fill(Infinity)
         costs[startIndex] = 0
-        const previous = new Int32Array(cellCount)
+        const previous = new Int32Array(cellCount + 1)
         previous.fill(-1)
         const open = [startIndex]
-        const closed = new Uint8Array(cellCount)
+        const closed = new Uint8Array(cellCount + 1)
         const directions = [
             [-1, -1], [0, -1], [1, -1],
             [-1, 0],              [1, 0],
@@ -100,10 +116,10 @@ export class PathFinding {
             for (let i = 1; i < open.length; i++) {
                 const candidate = open[i]
                 const best = open[bestPosition]
-                const candidateX = candidate % width
-                const candidateZ = Math.floor(candidate / width)
-                const bestX = best % width
-                const bestZ = Math.floor(best / width)
+                const candidateX = candidate === cellCount ? startX : candidate % width
+                const candidateZ = candidate === cellCount ? startZ : Math.floor(candidate / width)
+                const bestX = best === cellCount ? startX : best % width
+                const bestZ = best === cellCount ? startZ : Math.floor(best / width)
                 if (costs[candidate] + heuristic(candidateX, candidateZ) <
                     costs[best] + heuristic(bestX, bestZ)) {
                     bestPosition = i
@@ -128,16 +144,27 @@ export class PathFinding {
             }
 
             closed[current] = 1
-            const currentX = current % width
-            const currentZ = Math.floor(current / width)
+            const currentX = current === cellCount ? startX : current % width
+            const currentZ = current === cellCount ? startZ : Math.floor(current / width)
             for (const [dx, dz] of directions) {
                 const nextX = currentX + dx
                 const nextZ = currentZ + dz
                 if (nextX < 0 || nextZ < 0 || nextX >= width || nextZ >= height) continue
 
                 const next = nextZ * width + nextX
-                if (closed[next] || isBlocked(nextX, nextZ)) continue
+                if (closed[next] || (next !== goalIndex && isBlocked(nextX, nextZ))) continue
+                const endpointStep = current === startIndex || next === goalIndex
+                if (endpointStep) {
+                    const from = current === startIndex
+                        ? startPoint
+                        : [originX + currentX * this.cellSize, originZ + currentZ * this.cellSize]
+                    const to = next === goalIndex
+                        ? goalPoint
+                        : [originX + nextX * this.cellSize, originZ + nextZ * this.cellSize]
+                    if (segmentBlocked(from, to)) continue
+                }
                 if (dx !== 0 && dz !== 0 &&
+                    !endpointStep &&
                     (isBlocked(currentX + dx, currentZ) || isBlocked(currentX, currentZ + dz))) {
                     continue
                 }

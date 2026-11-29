@@ -4,6 +4,7 @@ import PanelModel from './model/panelModel.js'
 import Terrain from './model/terrain.js'
 import ShipModel from './model/game/shipModel.js'
 import BattleModel from './model/game/battleModel.js'
+import MovableModel from './model/game/movableModel.js'
 import ResourceModel from './model/game/resourceModel.js'
 import BuildingModel from './model/game/buildingModel.js'
 import CenterModel from './model/game/centerModel.js'
@@ -234,13 +235,12 @@ class Engine {
             camera,
             playerGroup: player.name,
         })
-        const controls = new Controls(canvas, camera, selection.getSelectedModels)
+        const controls = new Controls(canvas, camera, selection.getSelectedModels, () => models)
 
         installCommands({
             canvas,
             models,
             modelsToSelect,
-            constModels,
             getSelectedModels: selection.getSelectedModels,
             intersect,
             projection,
@@ -279,6 +279,14 @@ class Engine {
             if (modelIndex === -1) return
 
             if (engine.activeBuilding === model) engine.setBuilding(null)
+            if (model instanceof MovableModel) {
+                model.setPath([])
+                if (controls.controlledModel === model) {
+                    model.setPlayerControlled(false)
+                    controls.controlledModel = null
+                    camera.mode = 'RTS'
+                }
+            }
             models.splice(modelIndex, 1)
             const selectableIndex = modelsToSelect.indexOf(model)
             if (selectableIndex !== -1) modelsToSelect.splice(selectableIndex, 1)
@@ -322,7 +330,7 @@ class Engine {
             frame = (frame + 1) % 4096
 
             controls.processInput(deltaTime)
-            updateMovements(models, deltaTime, centerModel, rootStats, botAIsByGroup)
+            updateMovements(models, deltaTime, centerModel, rootStats, botAIsByGroup, pathFinding)
             camera.updateFollow(deltaTime)
             //terrain.updateLOD(camera.position)
 

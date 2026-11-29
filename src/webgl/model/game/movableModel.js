@@ -1,8 +1,9 @@
 import ModelGLTF from './../../../webgl/model/modelGLTF.js'
+import { firstObstacleHit } from '../../collision.js'
 
 const { mat4, vec3 } = glMatrix
 
-function getAvoidanceMovement(model, state, states, desiredX, desiredZ, deltaTime){
+function getAvoidanceMovement(model, state, states, obstacles, desiredX, desiredZ, deltaTime){
     const desiredSpeed = Math.hypot(desiredX, desiredZ)
     if (desiredSpeed <= 1e-8) {
         return { movementX: 0, movementZ: 0, avoidanceStrength: 0 }
@@ -22,9 +23,25 @@ function getAvoidanceMovement(model, state, states, desiredX, desiredZ, deltaTim
             ? desiredAngle
             : desiredAngle + angle * Math.PI / 180
         const candidateSpeed = angle === null ? 0 : desiredSpeed
-        const movementX = Math.sin(heading) * candidateSpeed
-        const movementZ = Math.cos(heading) * candidateSpeed
+        const targetX = Math.sin(heading) * candidateSpeed
+        const targetZ = Math.cos(heading) * candidateSpeed
+        const changeX = targetX - state.velocity[0]
+        const changeZ = targetZ - state.velocity[1]
+        const changeLength = Math.hypot(changeX, changeZ)
+        const changeScale = changeLength > 0
+            ? Math.min(1, model.speed * 2 * deltaTime / changeLength)
+            : 0
+        const movementX = state.velocity[0] + changeX * changeScale
+        const movementZ = state.velocity[1] + changeZ * changeScale
         let collisionRisk = 0
+        const staticHit = firstObstacleHit(
+            [state.position[0], state.position[2]],
+            [state.position[0] + movementX * deltaTime, state.position[2] + movementZ * deltaTime],
+            obstacles,
+            state.radius,
+            0.05
+        )
+        if (staticHit) collisionRisk += 10
 
         for (const other of states) {
             if (other.model === model) continue
@@ -33,8 +50,8 @@ function getAvoidanceMovement(model, state, states, desiredX, desiredZ, deltaTim
             const relativeZ = other.position[2] - state.position[2]
             const currentDistance = Math.hypot(relativeX, relativeZ)
             const safeDistance = state.radius + other.radius + 0.08
-            const otherVelocityX = other.yielding ? 0 : other.velocity[0]
-            const otherVelocityZ = other.yielding ? 0 : other.velocity[1]
+            const otherVelocityX = other.velocity[0]
+            const otherVelocityZ = other.velocity[1]
             const relativeVelocityX = otherVelocityX - movementX
             const relativeVelocityZ = otherVelocityZ - movementZ
             const relativeSpeedSquared =
@@ -147,6 +164,7 @@ export class MovableModel extends ModelGLTF{
         this.avoidanceAngle = 0
         this.avoidanceClearTime = 0
         this.flightVelocity = vec3.create()
+        this.movementVelocity = [0, 0]
         this.turnSpeed = Math.PI * 2
         this.shuttlePaths = null
         this.shuttleTargets = null
@@ -159,6 +177,11 @@ export class MovableModel extends ModelGLTF{
         this.isPlayerControlled = false
         this.attackTarget = null
         this.attackRange = 0
+        this.pathRetryTime = 0
+        this.pathBlockedWarning = false
+        this.trafficProgressPath = null
+        this.trafficBestDistance = 0
+        this.trafficWaitTime = 0
     }
 
     static async create(gl,name=this.modelName,scale=this.modelScale){
@@ -171,12 +194,18 @@ export class MovableModel extends ModelGLTF{
     updateCollisionRadius(){
         if (!this.bbox) return
 
-        const halfWidth = (this.bbox.max[0] - this.bbox.min[0]) / 2
+        const halfWidth = Math.max(Math.abs(this.bbox.min[0]), Math.abs(this.bbox.max[0]))
         const halfDepth = Math.max(
-            (this.bbox.max[2] - this.bbox.min[2]) / 2,
+            Math.abs(this.bbox.min[2]),
+            Math.abs(this.bbox.max[2]),
             0.25
         )
         this.collisionRadius = Math.hypot(halfWidth, halfDepth)
+    }
+
+    calculateBBox(){
+        super.calculateBBox()
+        this.updateCollisionRadius()
     }
 
     receiveResources(resources, rootStats){
@@ -205,6 +234,9 @@ export class MovableModel extends ModelGLTF{
         this.gatheredResources = null
         this.path = path
         this.pathIndex = 0
+        this.pathRetryTime = 0
+        this.pathBlockedWarning = false
+        this.trafficProgressPath = null
     }
 
     setAttackTarget(target, path, range){
@@ -240,6 +272,9 @@ export class MovableModel extends ModelGLTF{
         this.gatheredResources = null
         this.path = paths[0]
         this.pathIndex = 0
+        this.pathRetryTime = 0
+        this.pathBlockedWarning = false
+        this.trafficProgressPath = null
     }
 
     gatherResources(){
@@ -278,10 +313,11 @@ export class MovableModel extends ModelGLTF{
     setPlayerControlled(controlled){
         this.isPlayerControlled = controlled
         if (controlled) this.setPath([])
+        else vec3.set(this.flightVelocity, 0, 0, 0)
     }
 
-    movePlayer(forward, deltaTime){
-        this.updatePlayerFlight({ forward }, deltaTime)
+    movePlayer(forward, deltaTime, obstacles = []){
+        this.updatePlayerFlight({ forward }, deltaTime, obstacles)
     }
 
     getFlightBasis(){
@@ -296,7 +332,7 @@ export class MovableModel extends ModelGLTF{
         }
     }
 
-    updatePlayerFlight(input, deltaTime){
+    updatePlayerFlight(input, deltaTime, obstacles = []){
         const basis = this.getFlightBasis()
         const direction = vec3.create()
         vec3.scaleAndAdd(direction, direction, basis.forward, input.forward || 0)
@@ -316,7 +352,22 @@ export class MovableModel extends ModelGLTF{
         if (currentSpeed > maxSpeed) {
             vec3.scale(this.flightVelocity, this.flightVelocity, maxSpeed / currentSpeed)
         }
-        vec3.scaleAndAdd(this.position, this.position, this.flightVelocity, deltaTime)
+        let remaining = deltaTime
+        for (let iteration = 0; iteration < 3 && remaining > 1e-8; iteration++) {
+            const start = Array.from(this.position)
+            const end = start.map((value, axis) => value + this.flightVelocity[axis] * remaining)
+            const hit = firstObstacleHit(start, end, obstacles, this.collisionRadius, 0.05, true)
+            if (!hit) {
+                vec3.copy(this.position, end)
+                break
+            }
+            const fraction = Math.max(0, hit.time - 1e-6)
+            for (let axis = 0; axis < 3; axis++) {
+                this.position[axis] = start[axis] + (end[axis] - start[axis]) * fraction
+            }
+            remaining *= 1 - fraction
+            this.flightVelocity[hit.axis] = 0
+        }
 
         this.targetRoll *= Math.exp(-4 * deltaTime)
         const rollSmoothing = 1 - Math.exp(-5 * deltaTime)
@@ -351,14 +402,12 @@ export class MovableModel extends ModelGLTF{
         const velocity = [0, 0]
         const target = this.path[this.pathIndex]
         const destination = this.path[this.path.length - 1]
-        if (target && !this.isGathering) {
-            const directionX = target[0] - position[0]
-            const directionZ = target[2] - position[2]
-            const distance = Math.hypot(directionX, directionZ)
-            if (distance > 0) {
-                velocity[0] = directionX / distance * this.speed
-                velocity[1] = directionZ / distance * this.speed
-            }
+        if (this.isPlayerControlled) {
+            velocity[0] = this.flightVelocity[0]
+            velocity[1] = this.flightVelocity[2]
+        } else if (target && !this.isGathering) {
+            velocity[0] = this.movementVelocity[0]
+            velocity[1] = this.movementVelocity[1]
         }
 
         return {
@@ -368,20 +417,17 @@ export class MovableModel extends ModelGLTF{
             velocity,
             radius: this.collisionRadius,
             yielding: false,
-            distanceToDestination: destination
+            destination: this.isGathering ? null : destination,
+            distanceToDestination: destination && !this.isGathering
                 ? Math.hypot(destination[0] - position[0], destination[2] - position[2])
                 : 0,
         }
     }
 
-    getMovementPlan(deltaTime, states, state){
+    getMovementPlan(deltaTime, states, state, obstacles = []){
         if (this.isPlayerControlled) return null
         if (this.isGathering) return null
         if (this.pathIndex >= this.path.length || deltaTime <= 0) return null
-        if (state.yielding) {
-            return { position: [...state.position], yielding: true }
-        }
-
         for (const other of states) {
             if (other.model === this) continue
             const relativeX = other.position[0] - state.position[0]
@@ -392,8 +438,34 @@ export class MovableModel extends ModelGLTF{
             const bothNearDestination =
                 state.distanceToDestination < stopDistance &&
                 other.distanceToDestination < stopDistance
-            if (!this.shuttlePaths && distance < stopDistance && bothNearDestination) {
+            const otherDestination = other.destination || other.position
+            const destination = this.path[this.path.length - 1]
+            const destinationsOverlap = Math.hypot(
+                destination[0] - otherDestination[0],
+                destination[2] - otherDestination[2]
+            ) < safeDistance
+            if (!this.shuttlePaths && distance < stopDistance &&
+                bothNearDestination && destinationsOverlap) {
                 return { position: [...state.position], stop: true }
+            }
+        }
+
+        if (this.pathIndex < this.path.length - 1) {
+            const movingObstacles = states
+                .filter((other) => other.model !== this)
+                .map((other) => createPathfindingObstacle(other.model))
+            for (let index = this.path.length - 1; index > this.pathIndex; index--) {
+                const point = this.path[index]
+                if (!firstObstacleHit(
+                    [state.position[0], state.position[2]],
+                    [point[0], point[2]],
+                    [...obstacles, ...movingObstacles],
+                    state.radius,
+                    0.05
+                )) {
+                    this.pathIndex = index
+                    break
+                }
             }
         }
 
@@ -401,17 +473,24 @@ export class MovableModel extends ModelGLTF{
         const directionX = target[0] - state.position[0]
         const directionZ = target[2] - state.position[2]
         const distance = Math.hypot(directionX, directionZ)
-        if (distance === 0) {
-            return { position: [...state.position], reachedTarget: true }
+        const arrivalDistance = Math.min(0.005, this.speed * deltaTime * 0.02)
+        if (distance <= 1e-8 ||
+            (distance <= arrivalDistance && Math.hypot(...state.velocity) <= 0.25)) {
+            return { position: [...target], reachedTarget: true }
         }
 
-        const desiredSpeed = Math.min(this.speed, distance / deltaTime)
+        const desiredSpeed = Math.min(
+            this.speed,
+            distance * 4,
+            distance / deltaTime
+        ) * (state.yielding ? 0.35 : 1)
         const desiredX = directionX / distance * desiredSpeed
         const desiredZ = directionZ / distance * desiredSpeed
         let { movementX, movementZ, avoidanceStrength } = getAvoidanceMovement(
             this,
             state,
             states,
+            obstacles,
             desiredX,
             desiredZ,
             deltaTime
@@ -430,17 +509,12 @@ export class MovableModel extends ModelGLTF{
         const turnStep = this.turnSpeed * deltaTime
         const rotationY = this.rotationY +
             Math.sign(rotationDifference) * Math.min(Math.abs(rotationDifference), turnStep)
-        const turningInPlace = Math.abs(rotationDifference) > turnStep
-
-        const step = Math.min(this.speed * deltaTime, distance)
-        const reachedTarget = !turningInPlace &&
-            avoidanceStrength <= 0.05 &&
+        const step = Math.min(movementLength * deltaTime, distance)
+        const reachedTarget = avoidanceStrength <= 0.05 &&
             distance <= step
 
         return {
-            position: turningInPlace
-                ? [...state.position]
-                : reachedTarget
+            position: reachedTarget
                 ? [...target]
                 : [
                     state.position[0] + movementX * step,
@@ -449,12 +523,25 @@ export class MovableModel extends ModelGLTF{
                 ],
             reachedTarget,
             rotationY,
+            targetRoll: Math.max(-0.4, Math.min(0.4, -rotationDifference * 0.35)),
         }
     }
 
     applyMovementPlan(plan, deltaTime = 0){
-        if (!plan) return
+        if (!plan) {
+            this.movementVelocity[0] = 0
+            this.movementVelocity[1] = 0
+            if (!this.isPlayerControlled && (this.roll !== 0 || this.pitch !== 0)) {
+                const smoothing = Math.exp(-5 * deltaTime)
+                this.roll *= smoothing
+                this.pitch *= smoothing
+                this.updatePlayerRotation()
+            }
+            return
+        }
         if (plan.stop) {
+            this.movementVelocity[0] = 0
+            this.movementVelocity[1] = 0
             this.path = []
             this.pathIndex = 0
             this.shuttlePaths = null
@@ -463,7 +550,14 @@ export class MovableModel extends ModelGLTF{
         }
         if (Number.isFinite(plan.rotationY)) {
             this.rotationY = plan.rotationY
-            mat4.fromYRotation(this.model, this.rotationY)
+            const smoothing = 1 - Math.exp(-5 * deltaTime)
+            this.pitch += (0 - this.pitch) * smoothing
+            this.roll += ((plan.targetRoll || 0) - this.roll) * smoothing
+            this.updatePlayerRotation()
+        }
+        if (deltaTime > 0) {
+            this.movementVelocity[0] = (plan.position[0] - this.position[0]) / deltaTime
+            this.movementVelocity[1] = (plan.position[2] - this.position[2]) / deltaTime
         }
         vec3.copy(this.position, plan.position)
         if (!plan.reachedTarget) return
