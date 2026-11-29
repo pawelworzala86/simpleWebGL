@@ -134,8 +134,30 @@ class Engine {
 
         const rootStats = player.resources.storage
 
-        const rootHooks = new Scope()
 
+        this.settings.addModel = async function(model) {
+            if(model === 'ship') {
+                return await engine.addModel(ShipModel, {
+                    position: [5, 0, 5],
+                    displayName: 'KOPARKA-01',
+                    displayRole: 'STATEK WYDOBYWCZY',
+                    displayClass: 'WYDOBYWCZA',
+                    group: player.name,
+                    material: playerMaterial,
+                    selectable: true,
+                })
+            }else if(model === 'battle') {
+                return await engine.addModel(BattleModel, {
+                    position: [-4, 0, -2],
+                    displayName: 'BATTLE-01',
+                    displayRole: 'STATEK BATTLE',
+                    displayClass: 'BATTLE',
+                    group: player.name,
+                    material: playerMaterial,
+                    selectable: true,
+                })
+            }
+        }
 
 
         const redMaterial = new DefaultMaterial(gl)

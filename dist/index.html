@@ -73,7 +73,7 @@
             <span class="building-status"><span class="status-dot"></span> ONLINE</span>
          </div>
          <div class="production-list" aria-label="Dostępne typy jednostek">
-            <article class="production-item" aria-label="Transporter, ship">
+            <article class="production-item" aria-label="Transporter, ship" red-click="this.addModel('ship')">
                <span class="production-icon" aria-hidden="true">
                   <svg viewBox="0 0 48 48"><path d="M8 29h32l-5 9H15l-7-9Z"/><path d="M17 29V17h14v12M20 17v-5h8v5M5 41h38M12 38l3 3m18-3-3 3"/></svg>
                </span>
@@ -83,7 +83,7 @@
                </span>
                <span class="production-index">01</span>
             </article>
-            <article class="production-item battle-production" aria-label="Okręt wojenny, battle">
+            <article class="production-item battle-production" aria-label="Okręt wojenny, battle" red-click="this.addModel('battle')">
                <span class="production-icon" aria-hidden="true">
                   <svg viewBox="0 0 48 48"><path d="M5 30h38l-6 8H13l-8-8Z"/><path d="M14 30V22h20v8M19 22v-6h10v6M24 16v-5m-4 0h8M18 38l-3 4m18-4 3 4M8 43h32"/></svg>
                </span>
