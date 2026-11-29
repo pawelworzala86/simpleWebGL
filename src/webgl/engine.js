@@ -20,6 +20,7 @@ import updateMovements from './movement.js'
 import BotAI from './botAI.js'
 import Player from './player.js'
 import Scope from './../red/factories/scope.js'
+import Model from './model/model.js'
 
 const { mat4 } = glMatrix
 
@@ -39,10 +40,51 @@ class Engine {
             return
         }
         this.models = []
+        this.modelsToSelect = []
+        this.botModels = []
+        this.botAIs = []
+        this.botAIsByGroup = new Map()
+        this.constModels = []
         this.cameras = []
         this.settings = new Scope({
             activeBuilding: null,
         })
+    }
+
+    async addModel(modelOrPromise, options = {}) {
+        const { selectable = false, constant = false, ...modelOptions } = options
+        const model = typeof modelOrPromise === 'function' &&
+            typeof modelOrPromise.create === 'function'
+            ? await modelOrPromise.create(this.gl)
+            : await modelOrPromise
+
+        if (!(model instanceof Model)) {
+            throw new TypeError('addModel expects a Model instance or model class.')
+        }
+
+        Object.assign(model, modelOptions)
+        this.models.push(model)
+
+        if (selectable) this.modelsToSelect.push(model)
+        if (constant) this.constModels.push(model)
+
+        if (typeof model.group === 'string' && model.group !== this.player?.name) {
+            this.botModels.push(model)
+            let botAI = this.botAIsByGroup.get(model.group)
+            if (!botAI) {
+                botAI = new BotAI(model.group, [], this.player?.name)
+                this.botAIsByGroup.set(model.group, botAI)
+                this.botAIs.push(botAI)
+            }
+            botAI.addEntity(model)
+        }
+
+        if (this.intersect &&
+            (selectable || constant || this.botModels.includes(model))) {
+            this.intersect.addModel(model)
+        }
+
+        return model
     }
 
     setBuilding(building) {
@@ -65,18 +107,34 @@ class Engine {
         const { gl, canvas } = this
         const engine = this
 
+        this.models = []
+        this.modelsToSelect = []
+        this.botModels = []
+        this.botAIs = []
+        this.botAIsByGroup = new Map()
+        this.constModels = []
+
         const panelModel = await PanelModel.create(gl, [-1.0, -1.0, 1.0, 1.0], 'panel')
 
         this.players = []
 
         const player = new Player('Player-01')
         const bot = new BotAI('Bot-01', [], player.name)
+        this.player = player
+        this.botAIs = [bot]
+        this.botAIsByGroup.set(bot.group, bot)
 
         this.players.push(player)
         this.players.push(bot)
 
+        const intersect = new Intersect(canvas.width, canvas.height)
+        intersect.mode = 'BBOX'
+        this.intersect = intersect
+
 
         const rootStats = player.resources.storage
+
+        const rootHooks = new Scope()
 
 
 
@@ -89,109 +147,88 @@ class Engine {
         const playerMaterial = new DefaultMaterial(gl)
         playerMaterial.uniforms.color = [0.55, 0.9, 0.75]
 
-        const ground = await Geometry.createGround(gl, 100, 200)
+        const centerModel = await this.addModel(CenterModel, {
+            group: player.name,
+            material: playerMaterial,
+            constant: true,
+        })
 
+        const ground = await this.addModel(Geometry.createGround(gl, 100, 200))
 
-        const centerModel = await CenterModel.create(gl)
-        centerModel.group = player.name
-        centerModel.material = playerMaterial
+        const shipModel = await this.addModel(ShipModel, {
+            position: [5, 0, 5],
+            displayName: 'KOPARKA-01',
+            displayRole: 'STATEK WYDOBYWCZY',
+            displayClass: 'WYDOBYWCZA',
+            group: player.name,
+            material: playerMaterial,
+            selectable: true,
+        })
 
-        const shipModel = await ShipModel.create(gl)
-        shipModel.position = [5, 0, 5]
-        shipModel.displayName = 'KOPARKA-01'
-        shipModel.displayRole = 'STATEK WYDOBYWCZY'
-        shipModel.displayClass = 'WYDOBYWCZA'
-        shipModel.group = player.name
-        shipModel.material = playerMaterial
+        const shipModel2 = await this.addModel(ShipModel, {
+            position: [4, 0, 4],
+            displayName: 'TRANSPORT-02',
+            displayRole: 'STATEK TRANSPORTOWY',
+            displayClass: 'TRANSPORTOWA',
+            group: player.name,
+            material: playerMaterial,
+            selectable: true,
+        })
 
-        const shipModel2 = await ShipModel.create(gl)
-        shipModel2.position = [4, 0, 4]
-        shipModel2.displayName = 'TRANSPORT-02'
-        shipModel2.displayRole = 'STATEK TRANSPORTOWY'
-        shipModel2.displayClass = 'TRANSPORTOWA'
-        shipModel2.group = player.name
-        shipModel2.material = playerMaterial
+        await this.addModel(ResourceModel, {
+            position: [4, 0, -2],
+            group: player.name,
+            constant: true,
+        })
 
-        const battleModel = await BattleModel.create(gl)
-        battleModel.position = [-4, 0, -2]
-        battleModel.displayName = 'BATTLE-01'
-        battleModel.displayRole = 'STATEK BATTLE'
-        battleModel.displayClass = 'BATTLE'
-        battleModel.group = player.name
-        battleModel.material = playerMaterial
+        await this.addModel(ResourceModel, {
+            position: [-8, 0, -6],
+            group: bot.name,
+            constant: true,
+        })
 
+        const battleModel = await this.addModel(BattleModel, {
+            position: [-4, 0, -2],
+            displayName: 'BATTLE-01',
+            displayRole: 'STATEK BATTLE',
+            displayClass: 'BATTLE',
+            group: player.name,
+            material: playerMaterial,
+            selectable: true,
+        })
 
+        const botCenterModel = await this.addModel(CenterModel, {
+            position: [-16, 0, -10],
+            group: bot.name,
+            material: botMaterial,
+            constant: true,
+        })
 
+        await this.addModel(BattleModel, {
+            position: [-12, 0, -8],
+            displayName: 'BATTLE-BOT-01',
+            displayRole: 'STATEK BATTLE',
+            displayClass: 'BATTLE',
+            group: bot.name,
+            material: botMaterial,
+        })
 
-        const botCenterModel = await CenterModel.create(gl)
-        botCenterModel.position = [-16, 0, -10]
-        botCenterModel.group = bot.name
-        botCenterModel.material = botMaterial
-
-        const botBatttleModel = await BattleModel.create(gl)
-        botBatttleModel.position = [-12, 0, -8]
-        botBatttleModel.displayName = 'BATTLE-BOT-01'
-        botBatttleModel.displayRole = 'STATEK BATTLE'
-        botBatttleModel.displayClass = 'BATTLE'
-        botBatttleModel.group = bot.name
-        botBatttleModel.material = botMaterial
-
-        const botShipModel = await ShipModel.create(gl)
-        botShipModel.position = [-14, 0, -8]
-        botShipModel.displayName = 'KOPARKA-BOT-01'
-        botShipModel.displayRole = 'STATEK WYDOBYWCZY'
-        botShipModel.displayClass = 'WYDOBYWCZA'
-        botShipModel.group = bot.name
-        botShipModel.material = botMaterial
-
-
-
-        const resourceModel = await ResourceModel.create(gl)
-        resourceModel.position = [4, 0, -2]
-        resourceModel.group = player.name
-
-        const resourceModel2 = await ResourceModel.create(gl)
-        resourceModel2.position = [-8, 0, -6]
-        resourceModel2.group = bot.name
-
-
-
-        const models = [
-            centerModel,
-            ground,
-            shipModel,
-            shipModel2,
-            resourceModel,
-            resourceModel2,
-            battleModel,
-            botCenterModel,
-            botBatttleModel,
-            botShipModel,
-        ]
-        const modelsToSelect = [shipModel, shipModel2, battleModel]
-        const botModels = models.filter((model) =>
-            typeof model.group === 'string' && model.group !== player.name
-        )
-        const botAIs = [...new Set(botModels.map((model) => model.group))]
-            .map((group) => {
-                const botAI = group === bot.name
-                    ? bot
-                    : new BotAI(group, [], player.name)
-                for (const entity of botModels) {
-                    if (entity.group === group) botAI.addEntity(entity)
-                }
-                return botAI
-            })
-        const botAIsByGroup = new Map(botAIs.map((botAI) => [botAI.group, botAI]))
-        const constModels = [centerModel, resourceModel, resourceModel2, botCenterModel]
+        await this.addModel(ShipModel, {
+            position: [-14, 0, -8],
+            displayName: 'KOPARKA-BOT-01',
+            displayRole: 'STATEK WYDOBYWCZY',
+            displayClass: 'WYDOBYWCZA',
+            group: bot.name,
+            material: botMaterial,
+        })
 
         //const modelGLTF = await ModelGLTF.create(gl, 'box')
         //modelGLTF.position = [-2, 0, -5]
-        //models.push(modelGLTF)
+        //await this.addModel(modelGLTF)
 
         /*const terrain = await Terrain.create(gl, 10, 40)
         terrain.position = [-20, 0, -20]
-        models.push(terrain)*/
+        await this.addModel(terrain)*/
 
 
 
@@ -203,6 +240,7 @@ class Engine {
 
         const camera = new Camera([0, 10, 10], [0, 0, 0], 'RTS')
         camera.modes = ['RTS']//['RTS', 'FPS', 'TPP']
+        const botAIsByGroup = this.botAIsByGroup
 
         function setScene(targetBuffer) {
             if (targetBuffer) {
@@ -219,28 +257,22 @@ class Engine {
             gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
         }
 
-        const intersect = new Intersect(canvas.width, canvas.height)
-        intersect.mode = 'BBOX'
-        for (const model of constModels) intersect.addModel(model)
-        for (const model of modelsToSelect) intersect.addModel(model)
-        for (const model of botModels) intersect.addModel(model)
-
         const selection = createSelection({
             canvas,
             redMaterial,
-            modelsToSelect,
+            modelsToSelect: this.modelsToSelect,
             setBuilding: (building) => this.setBuilding(building),
             intersect,
             projection,
             camera,
             playerGroup: player.name,
         })
-        const controls = new Controls(canvas, camera, selection.getSelectedModels, () => models)
+        const controls = new Controls(canvas, camera, selection.getSelectedModels, () => this.models)
 
         installCommands({
             canvas,
-            models,
-            modelsToSelect,
+            models: this.models,
+            modelsToSelect: this.modelsToSelect,
             getSelectedModels: selection.getSelectedModels,
             intersect,
             projection,
@@ -275,7 +307,7 @@ class Engine {
         const projectiles = []
 
         function removeModel(model) {
-            const modelIndex = models.indexOf(model)
+            const modelIndex = engine.models.indexOf(model)
             if (modelIndex === -1) return
 
             if (engine.activeBuilding === model) engine.setBuilding(null)
@@ -287,22 +319,24 @@ class Engine {
                     camera.mode = 'RTS'
                 }
             }
-            models.splice(modelIndex, 1)
-            const selectableIndex = modelsToSelect.indexOf(model)
-            if (selectableIndex !== -1) modelsToSelect.splice(selectableIndex, 1)
-            const constantIndex = constModels.indexOf(model)
-            if (constantIndex !== -1) constModels.splice(constantIndex, 1)
+            engine.models.splice(modelIndex, 1)
+            const selectableIndex = engine.modelsToSelect.indexOf(model)
+            if (selectableIndex !== -1) engine.modelsToSelect.splice(selectableIndex, 1)
+            const botModelIndex = engine.botModels.indexOf(model)
+            if (botModelIndex !== -1) engine.botModels.splice(botModelIndex, 1)
+            const constantIndex = engine.constModels.indexOf(model)
+            if (constantIndex !== -1) engine.constModels.splice(constantIndex, 1)
             const intersectIndex = intersect.models.indexOf(model)
             if (intersectIndex !== -1) intersect.models.splice(intersectIndex, 1)
             selection.removeModel(model)
 
-            for (const other of models) {
+            for (const other of engine.models) {
                 if (other.attackTarget === model ||
                     other.shuttleTargets?.includes(model)) {
                     other.setPath([])
                 }
             }
-            for (const botAI of botAIs) botAI.removeEntity(model)
+            for (const botAI of engine.botAIs) botAI.removeEntity(model)
         }
 
         function spawnProjectile(shooter, target) {
@@ -330,7 +364,7 @@ class Engine {
             frame = (frame + 1) % 4096
 
             controls.processInput(deltaTime)
-            updateMovements(models, deltaTime, centerModel, rootStats, botAIsByGroup, pathFinding)
+            updateMovements(engine.models, deltaTime, centerModel, rootStats, botAIsByGroup, pathFinding)
             camera.updateFollow(deltaTime)
             //terrain.updateLOD(camera.position)
 
@@ -343,13 +377,13 @@ class Engine {
                 lightDirection: [-0.4, 0.8, 0.35],
                 frame,
             }
-            for (const model of models) {
+            for (const model of engine.models) {
                 model.render(uniforms)
             }
 
-            for (const model of models) {
+            for (const model of engine.models) {
                 const target = model.attackTarget
-                if (!target || !models.includes(target) ||
+                if (!target || !engine.models.includes(target) ||
                     model.group !== player.name) continue
 
                 const distance = Math.hypot(
@@ -373,7 +407,7 @@ class Engine {
             for (let index = projectiles.length - 1; index >= 0; index--) {
                 const projectile = projectiles[index]
                 const target = projectile.target
-                if (!models.includes(target)) {
+                if (!engine.models.includes(target)) {
                     projectiles.splice(index, 1)
                     continue
                 }
@@ -410,8 +444,8 @@ class Engine {
                 projectileMesh.render(uniforms, projectileMatrix)
             }
 
-            for (const botAI of botAIs) {
-                for (const shot of botAI.update(time, models, pathFinding)) {
+            for (const botAI of engine.botAIs) {
+                for (const shot of botAI.update(time, engine.models, pathFinding)) {
                     spawnProjectile(shot.shooter, shot.target)
                 }
             }
