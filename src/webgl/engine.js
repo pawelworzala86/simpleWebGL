@@ -21,6 +21,8 @@ import BotAI from './botAI.js'
 import Player from './player.js'
 import Scope from './../red/factories/scope.js'
 import Model from './model/model.js'
+import { getObstacleBounds, getStaticObstacles } from './collision.js'
+import { refundResources, trySpendResources } from './resources.js'
 
 const { mat4 } = glMatrix
 
@@ -48,43 +50,156 @@ class Engine {
         this.cameras = []
         this.settings = new Scope({
             activeBuilding: null,
+            productionMessage: '',
         })
     }
 
     async addModel(modelOrPromise, options = {}) {
-        const { selectable = false, constant = false, ...modelOptions } = options
-        const model = typeof modelOrPromise === 'function' &&
+        const {
+            selectable = false,
+            constant = false,
+            chargeResources = true,
+            position,
+            ...modelOptions
+        } = options
+        const isModelFactory = typeof modelOrPromise === 'function' &&
             typeof modelOrPromise.create === 'function'
-            ? await modelOrPromise.create(this.gl)
-            : await modelOrPromise
+        const requestedGroup = modelOptions.group ||
+            (isModelFactory ? null : modelOrPromise?.group)
+        let botAI = null
 
-        if (!(model instanceof Model)) {
-            throw new TypeError('addModel expects a Model instance or model class.')
-        }
-
-        Object.assign(model, modelOptions)
-        this.models.push(model)
-
-        if (selectable) this.modelsToSelect.push(model)
-        if (constant) this.constModels.push(model)
-
-        if (typeof model.group === 'string' && model.group !== this.player?.name) {
-            this.botModels.push(model)
-            let botAI = this.botAIsByGroup.get(model.group)
+        if (typeof requestedGroup === 'string' &&
+            requestedGroup !== this.player?.name) {
+            botAI = this.botAIsByGroup.get(requestedGroup)
             if (!botAI) {
-                botAI = new BotAI(model.group, [], this.player?.name)
-                this.botAIsByGroup.set(model.group, botAI)
+                botAI = new BotAI(requestedGroup, [], this.player?.name)
+                this.botAIsByGroup.set(requestedGroup, botAI)
                 this.botAIs.push(botAI)
             }
-            botAI.addEntity(model)
         }
 
-        if (this.intersect &&
-            (selectable || constant || this.botModels.includes(model))) {
-            this.intersect.addModel(model)
-        }
+        const getOwner = (group) => {
+            if (group === this.player?.name) return this.player
+            if (typeof group !== 'string') return null
 
-        return model
+            let owner = this.botAIsByGroup.get(group)
+            if (!owner) {
+                owner = new BotAI(group, [], this.player?.name)
+                this.botAIsByGroup.set(group, owner)
+                this.botAIs.push(owner)
+            }
+            return owner
+        }
+        let model = null
+        let chargedOwner = null
+        let chargedCost = null
+
+        try {
+            const modelType = isModelFactory
+                ? modelOrPromise
+                : null
+            const cost = chargeResources
+                ? modelType?.buildCost ||
+                    (!isModelFactory && modelOrPromise?.constructor?.buildCost)
+                : null
+            if (cost) {
+                chargedOwner = getOwner(requestedGroup)
+                if (!chargedOwner) {
+                    throw new Error(`No resource storage found for group "${requestedGroup}".`)
+                }
+                if (!trySpendResources(chargedOwner.resources.storage, cost)) {
+                    if (chargedOwner === this.player) {
+                        const missing = Object.entries(cost)
+                            .filter(([resource, amount]) =>
+                                chargedOwner.resources.storage[resource] < amount
+                            )
+                            .map(([resource, amount]) =>
+                                `${amount} ${resource === 'steel' ? 'stali' : 'wodoru'}`
+                            )
+                        this.settings.productionMessage =
+                            `Brak surowców: ${missing.join(', ')}.`
+                    }
+                    return null
+                }
+                chargedCost = cost
+            }
+
+            model = isModelFactory
+                ? await modelOrPromise.create(this.gl)
+                : await modelOrPromise
+
+            if (!(model instanceof Model)) {
+                throw new TypeError('addModel expects a Model instance or model class.')
+            }
+
+            Object.assign(model, modelOptions)
+            if (typeof position === 'function') {
+                model.position = position(model)
+            } else if (position !== undefined) {
+                model.position = position
+            }
+
+            if (!chargedCost && chargeResources && model.constructor.buildCost) {
+                chargedOwner = getOwner(model.group)
+                chargedCost = model.constructor.buildCost
+                if (!chargedOwner) {
+                    throw new Error(`No resource storage found for group "${model.group}".`)
+                }
+                if (!trySpendResources(chargedOwner.resources.storage, chargedCost)) {
+                    if (chargedOwner === this.player) {
+                        this.settings.productionMessage = 'Brak surowców do budowy jednostki.'
+                    }
+                    return null
+                }
+            }
+
+            this.models.push(model)
+            if (selectable) this.modelsToSelect.push(model)
+            if (constant) this.constModels.push(model)
+
+            if (typeof model.group === 'string' && model.group !== this.player?.name) {
+                if (!botAI || botAI.group !== model.group) {
+                    botAI = this.botAIsByGroup.get(model.group)
+                }
+                if (!botAI) {
+                    botAI = new BotAI(model.group, [], this.player?.name)
+                    this.botAIsByGroup.set(model.group, botAI)
+                    this.botAIs.push(botAI)
+                }
+                this.botModels.push(model)
+                botAI.addEntity(model)
+            }
+
+            if (this.intersect &&
+                (selectable || constant || this.botModels.includes(model))) {
+                this.intersect.addModel(model)
+            }
+
+            return model
+        } catch (error) {
+            if (model && this.models.includes(model)) {
+                for (const collection of [
+                    this.models,
+                    this.modelsToSelect,
+                    this.botModels,
+                    this.constModels,
+                ]) {
+                    const index = collection.indexOf(model)
+                    if (index !== -1) collection.splice(index, 1)
+                }
+                if (this.intersect) {
+                    const intersectIndex = this.intersect.models.indexOf(model)
+                    if (intersectIndex !== -1) {
+                        this.intersect.models.splice(intersectIndex, 1)
+                    }
+                }
+                botAI?.removeEntity(model)
+            }
+            if (chargedOwner && chargedCost) {
+                refundResources(chargedOwner.resources.storage, chargedCost)
+            }
+            throw error
+        }
     }
 
     setBuilding(building) {
@@ -134,32 +249,6 @@ class Engine {
 
         const rootStats = player.resources.storage
 
-
-        this.settings.addModel = async function(model) {
-            if(model === 'ship') {
-                return await engine.addModel(ShipModel, {
-                    position: [5, 0, 5],
-                    displayName: 'KOPARKA-01',
-                    displayRole: 'STATEK WYDOBYWCZY',
-                    displayClass: 'WYDOBYWCZA',
-                    group: player.name,
-                    material: playerMaterial,
-                    selectable: true,
-                })
-            }else if(model === 'battle') {
-                return await engine.addModel(BattleModel, {
-                    position: [-4, 0, -2],
-                    displayName: 'BATTLE-01',
-                    displayRole: 'STATEK BATTLE',
-                    displayClass: 'BATTLE',
-                    group: player.name,
-                    material: playerMaterial,
-                    selectable: true,
-                })
-            }
-        }
-
-
         const redMaterial = new DefaultMaterial(gl)
         redMaterial.uniforms.color = [1.0, 0.0, 0.0]
 
@@ -168,6 +257,98 @@ class Engine {
 
         const playerMaterial = new DefaultMaterial(gl)
         playerMaterial.uniforms.color = [0.55, 0.9, 0.75]
+
+        const unitTypes = {
+            ship: {
+                model: ShipModel,
+                displayName: 'KOPARKA',
+                displayRole: 'STATEK WYDOBYWCZY',
+                displayClass: 'WYDOBYWCZA',
+            },
+            battle: {
+                model: BattleModel,
+                displayName: 'BATTLE',
+                displayRole: 'STATEK BATTLE',
+                displayClass: 'BATTLE',
+            },
+        }
+
+        function findUnitSpawnPosition(unit, group) {
+            const center = engine.models.find((model) =>
+                model instanceof CenterModel && model.group === group
+            )
+            if (!center) {
+                throw new Error(`Cannot build for group "${group}" without a center.`)
+            }
+
+            const obstacles = getStaticObstacles(engine.models)
+            const movableModels = engine.models.filter((model) =>
+                model instanceof MovableModel
+            )
+            const centerRadius = Number.isFinite(center.collisionRadius)
+                ? center.collisionRadius
+                : 2
+            const unitRadius = Number.isFinite(unit.collisionRadius)
+                ? unit.collisionRadius
+                : 0.5
+            const firstRadius = centerRadius + unitRadius + 0.6
+
+            for (let ring = 0; ring < 4; ring++) {
+                const radius = firstRadius + ring * 1.5
+                for (let index = 0; index < 24; index++) {
+                    const angle = index * Math.PI / 12
+                    const x = center.position[0] + Math.cos(angle) * radius
+                    const z = center.position[2] + Math.sin(angle) * radius
+                    const blockedByStaticModel = obstacles.some((obstacle) => {
+                        const [[minX, maxX], [minZ, maxZ]] =
+                            getObstacleBounds(obstacle, unitRadius, 0.05)
+                        return x >= minX && x <= maxX && z >= minZ && z <= maxZ
+                    })
+                    if (blockedByStaticModel) continue
+
+                    const overlapsAnotherUnit = movableModels.some((other) => {
+                        const otherRadius = Number.isFinite(other.collisionRadius)
+                            ? other.collisionRadius
+                            : 0
+                        return Math.hypot(
+                            x - other.position[0],
+                            z - other.position[2]
+                        ) < unitRadius + otherRadius + 0.15
+                    })
+                    if (!overlapsAnotherUnit) {
+                        return [x, center.position[1], z]
+                    }
+                }
+            }
+
+            throw new Error(`Cannot find a free spawn position for group "${group}".`)
+        }
+
+        async function buildUnit(type, group, selectable = false) {
+            const definition = unitTypes[type]
+            if (!definition) throw new RangeError(`Unknown unit type "${type}".`)
+
+            const { model: ModelType } = definition
+            const unitCount = engine.models.filter((candidate) =>
+                candidate.group === group && candidate instanceof ModelType
+            ).length
+            const material = group === player.name ? playerMaterial : botMaterial
+            return engine.addModel(ModelType, {
+                position: (model) => findUnitSpawnPosition(model, group),
+                displayName: `${definition.displayName}-${String(unitCount + 1).padStart(2, '0')}`,
+                displayRole: definition.displayRole,
+                displayClass: definition.displayClass,
+                group,
+                material,
+                selectable,
+            })
+        }
+
+        this.settings.addModel = async (type) => {
+            if (!unitTypes[type]) throw new RangeError(`Unknown unit type "${type}".`)
+            this.settings.productionMessage = ''
+            return buildUnit(type, player.name, true)
+        }
 
         const centerModel = await this.addModel(CenterModel, {
             group: player.name,
@@ -185,6 +366,7 @@ class Engine {
             group: player.name,
             material: playerMaterial,
             selectable: true,
+            chargeResources: false,
         })
 
         const shipModel2 = await this.addModel(ShipModel, {
@@ -195,6 +377,7 @@ class Engine {
             group: player.name,
             material: playerMaterial,
             selectable: true,
+            chargeResources: false,
         })
 
         await this.addModel(ResourceModel, {
@@ -217,6 +400,7 @@ class Engine {
             group: player.name,
             material: playerMaterial,
             selectable: true,
+            chargeResources: false,
         })
 
         const botCenterModel = await this.addModel(CenterModel, {
@@ -233,6 +417,7 @@ class Engine {
             displayClass: 'BATTLE',
             group: bot.name,
             material: botMaterial,
+            chargeResources: false,
         })
 
         await this.addModel(ShipModel, {
@@ -242,6 +427,7 @@ class Engine {
             displayClass: 'WYDOBYWCZA',
             group: bot.name,
             material: botMaterial,
+            chargeResources: false,
         })
 
         //const modelGLTF = await ModelGLTF.create(gl, 'box')
@@ -467,7 +653,12 @@ class Engine {
             }
 
             for (const botAI of engine.botAIs) {
-                for (const shot of botAI.update(time, engine.models, pathFinding)) {
+                for (const shot of botAI.update(
+                    time,
+                    engine.models,
+                    pathFinding,
+                    (type, group) => buildUnit(type, group)
+                )) {
                     spawnProjectile(shot.shooter, shot.target)
                 }
             }

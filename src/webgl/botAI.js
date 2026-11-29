@@ -24,6 +24,8 @@ export class BotAI extends Player {
         this.targetByShip = new Map()
         this.nextMiningAttemptByShip = new Map()
         this.miningSetupWarning = false
+        this.productionPromise = null
+        this.nextProductionAttempt = 0
 
         for (const entity of entities) this.addEntity(entity)
     }
@@ -165,7 +167,56 @@ export class BotAI extends Player {
         this.retaliationUntil = time + 6000
     }
 
-    update(time, worldModels, pathFinding) {
+    getNextProductionType(worldModels) {
+        const activeShips = this.ships.filter((ship) => worldModels.includes(ship))
+        const miners = activeShips.filter((ship) => ship.constructor.gather === true)
+        const battles = activeShips.filter((ship) => ship instanceof BattleModel)
+        const playerBattles = worldModels.filter((model) =>
+            model.group === this.playerGroup &&
+            model instanceof BattleModel &&
+            model.health > 0
+        )
+        const hasMiningSite = worldModels.some((model) =>
+            model instanceof ResourceModel && model.group === this.group
+        ) && worldModels.some((model) =>
+            model instanceof CenterModel && model.group === this.group
+        )
+        const resources = this.resources.storage
+        const lowResources = resources.steel < 100 || resources.hydrogen < 25
+        const desiredMiners = hasMiningSite && lowResources ? 2 : 1
+        const desiredBattles = Math.min(
+            4,
+            Math.max(1, playerBattles.length + (this.retaliationTarget ? 1 : 0))
+        )
+
+        if (this.retaliationTarget && battles.length < desiredBattles) {
+            return 'battle'
+        }
+        if (miners.length < desiredMiners) return 'ship'
+        if (battles.length < desiredBattles) return 'battle'
+        return null
+    }
+
+    updateProduction(time, worldModels, buildUnit) {
+        if (typeof buildUnit !== 'function' ||
+            this.productionPromise ||
+            time < this.nextProductionAttempt) return
+
+        const modelType = this.getNextProductionType(worldModels)
+        if (!modelType) return
+
+        this.nextProductionAttempt = time + 3000
+        this.productionPromise = Promise.resolve()
+            .then(() => buildUnit(modelType, this.group))
+            .catch((error) => {
+                console.error(`Bot "${this.group}" failed to build a unit:`, error)
+            })
+            .finally(() => {
+                this.productionPromise = null
+            })
+    }
+
+    update(time, worldModels, pathFinding, buildUnit) {
         this.dispatchMiningShips(time, worldModels, pathFinding)
 
         if (time >= this.retaliationUntil ||
@@ -174,6 +225,7 @@ export class BotAI extends Player {
             this.retaliationTarget?.health <= 0) {
             this.retaliationTarget = null
         }
+        this.updateProduction(time, worldModels, buildUnit)
 
         const playerTargets = worldModels.filter((model) =>
             model.group === this.playerGroup &&

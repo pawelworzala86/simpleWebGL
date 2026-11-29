@@ -80,6 +80,7 @@
                <span class="production-copy">
                   <span class="production-name">TRANSPORTER</span>
                   <span class="production-type">SHIP <span>·</span> CARGO VESSEL</span>
+                  <span class="production-cost">20 STALI / 5 WODORU</span>
                </span>
                <span class="production-index">01</span>
             </article>
@@ -90,10 +91,12 @@
                <span class="production-copy">
                   <span class="production-name">OKRĘT WOJENNY</span>
                   <span class="production-type">BATTLE <span>·</span> COMBAT SHIP</span>
+                  <span class="production-cost">40 STALI / 10 WODORU</span>
                </span>
                <span class="production-index">02</span>
             </article>
          </div>
+         <div class="building-message">{{productionMessage}}</div>
          <div class="building-footer"><span>LINIA PRODUKCYJNA</span><span>JEDNOSTKI <span class="flow-line"></span> GOTOWE</span></div>
       </aside>
    </body>
@@ -227,6 +230,8 @@ canvas {
 .production-name { color: #e2fbff; font: 700 11px/1 'Bahnschrift', 'Arial Narrow', sans-serif; letter-spacing: 1px; }
 .production-type { color: #79a8b4; font: 600 8px/1 'Bahnschrift', 'Arial Narrow', sans-serif; letter-spacing: 1.1px; }
 .production-type span { padding: 0 3px; color: var(--cyan); }
+.production-cost { color: #9dc5ce; font: 600 8px/1 'Bahnschrift', 'Arial Narrow', sans-serif; letter-spacing: .5px; }
+.building-message { position: relative; z-index: 1; min-height: 12px; padding-top: 6px; color: #ffcf82; font: 600 8px/1 'Bahnschrift', 'Arial Narrow', sans-serif; letter-spacing: .4px; }
 .production-index { margin-left: auto; color: #547a84; font: 600 9px/1 'Bahnschrift', 'Arial Narrow', sans-serif; letter-spacing: 1px; }
 .building-footer { position: relative; z-index: 1; display: flex; justify-content: space-between; gap: 8px; padding-top: 9px; color: #648893; font: 600 7px/1 'Bahnschrift', 'Arial Narrow', sans-serif; letter-spacing: .8px; }
 .building-footer > span:last-child { display: flex; align-items: center; gap: 5px; }

@@ -17,6 +17,9 @@ const { default: PathFinding } = await import('../src/webgl/pathFinding.js')
 const { default: updateMovements } = await import('../src/webgl/movement.js')
 const { createResourceShuttle } = await import('../src/webgl/resourceShuttle.js')
 const { default: BotAI } = await import('../src/webgl/botAI.js')
+const { default: Engine } = await import('../src/webgl/engine.js')
+const { default: Player } = await import('../src/webgl/player.js')
+const { trySpendResources } = await import('../src/webgl/resources.js')
 const { firstObstacleHit } = await import('../src/webgl/collision.js')
 const { default: installCommands } = await import('../src/webgl/commands.js')
 
@@ -562,4 +565,107 @@ test('bot mining routes include its own endpoints and other buildings', () => {
             start = point
         }
     }
+})
+
+test('unit production costs are paid atomically from the owner storage', () => {
+    const storage = { steel: 40, hydrogen: 9 }
+    assert.equal(trySpendResources(storage, BattleModel.buildCost), false)
+    assert.deepEqual(storage, { steel: 40, hydrogen: 9 })
+
+    assert.equal(trySpendResources(storage, ShipModel.buildCost), true)
+    assert.deepEqual(storage, { steel: 20, hydrogen: 4 })
+})
+
+test('engine.addModel charges the matching player or bot resource storage', async () => {
+    const player = new Player('player')
+    const bot = new BotAI('bot', [], player.name)
+    const engine = Object.create(Engine.prototype)
+    Object.assign(engine, {
+        player,
+        botAIs: [bot],
+        botAIsByGroup: new Map([[bot.group, bot]]),
+        models: [],
+        modelsToSelect: [],
+        botModels: [],
+        constModels: [],
+        settings: { productionMessage: '' },
+    })
+
+    const freeStartingShip = Object.create(ShipModel.prototype)
+    freeStartingShip.group = player.name
+    assert.equal(
+        await engine.addModel(freeStartingShip, { chargeResources: false }),
+        freeStartingShip
+    )
+    assert.equal(player.resources.storage.steel, 0)
+
+    Object.assign(player.resources.storage, { steel: 60, hydrogen: 15 })
+    const playerShip = Object.create(ShipModel.prototype)
+    playerShip.group = player.name
+    await engine.addModel(playerShip)
+    assert.equal(player.resources.storage.steel, 40)
+    assert.equal(player.resources.storage.hydrogen, 10)
+
+    const playerBattle = Object.create(BattleModel.prototype)
+    playerBattle.group = player.name
+    assert.equal(await engine.addModel(playerBattle), playerBattle)
+    assert.equal(player.resources.storage.steel, 0)
+    assert.equal(player.resources.storage.hydrogen, 0)
+
+    const unaffordableShip = Object.create(ShipModel.prototype)
+    unaffordableShip.group = player.name
+    assert.equal(await engine.addModel(unaffordableShip), null)
+    assert.equal(engine.models.includes(unaffordableShip), false)
+    assert.match(engine.settings.productionMessage, /Brak surowców/)
+
+    Object.assign(bot.resources.storage, { steel: 40, hydrogen: 10 })
+    const botBattle = Object.create(BattleModel.prototype)
+    botBattle.group = bot.group
+    assert.equal(await engine.addModel(botBattle), botBattle)
+    assert.equal(bot.resources.storage.steel, 0)
+    assert.equal(bot.resources.storage.hydrogen, 0)
+})
+
+test('bot adds a limited mining ship before matching the enemy battle fleet', async () => {
+    const miner = mover([-5, 0, 5])
+    Object.setPrototypeOf(miner, ShipModel.prototype)
+    miner.group = 'bot'
+    const secondMiner = mover([-6, 0, 5])
+    Object.setPrototypeOf(secondMiner, ShipModel.prototype)
+    secondMiner.group = 'bot'
+    const botBattle = mover([-7, 0, 5])
+    Object.setPrototypeOf(botBattle, BattleModel.prototype)
+    botBattle.group = 'bot'
+    const enemyBattles = [0, 1].map((index) => {
+        const battle = mover([index, 0, 0])
+        Object.setPrototypeOf(battle, BattleModel.prototype)
+        battle.group = 'player'
+        battle.health = 100
+        return battle
+    })
+    const resource = obstacle(ResourceModel, [0, 0, 0])
+    resource.group = 'bot'
+    const center = obstacle(CenterModel, [10, 0, 0])
+    center.group = 'bot'
+    const bot = new BotAI('bot', [miner, botBattle], 'player')
+    const worldModels = [miner, botBattle, resource, center, ...enemyBattles]
+
+    assert.equal(bot.getNextProductionType(worldModels), 'ship')
+    let requestedType
+    bot.updateProduction(0, worldModels, (type, group) => {
+        requestedType = [type, group]
+    })
+    await bot.productionPromise
+    assert.deepEqual(requestedType, ['ship', 'bot'])
+
+    bot.addEntity(secondMiner)
+    worldModels.push(secondMiner)
+    assert.equal(bot.getNextProductionType(worldModels), 'battle')
+
+    const secondBotBattle = mover([-8, 0, 5])
+    Object.setPrototypeOf(secondBotBattle, BattleModel.prototype)
+    secondBotBattle.group = 'bot'
+    bot.addEntity(secondBotBattle)
+    worldModels.push(secondBotBattle)
+    assert.equal(bot.getNextProductionType(worldModels), null)
 })

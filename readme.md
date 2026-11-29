@@ -10,6 +10,10 @@ wyznaczana ponownie, także gdy przejście blokują inne jednostki; niedostępny
 cel jest okresowo sprawdzany ponownie. Lot sterowany ręcznie (gdy tryb TPP
 jest włączony) uwzględnia wysokość przeszkód.
 
+Budowa statków zużywa zasoby: statek wydobywczy kosztuje 20 stali i 5 wodoru,
+a okręt bojowy 40 stali i 10 wodoru. Bot rozbudowuje wydobycie przy niskich
+zapasach i dopasowuje liczbę okrętów bojowych do floty gracza.
+
 Testy ruchu: `npm test`\
 Budowanie aplikacji: `npm run build`
 
