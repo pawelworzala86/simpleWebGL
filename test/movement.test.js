@@ -254,6 +254,24 @@ test('a nearby parked ship does not cancel a reachable destination', () => {
         `ship stopped at ${ship.position}`)
 })
 
+test('a ship resumes its route after a nearby ship moves away', () => {
+    const ship = mover([1.1, 0, 0])
+    const parked = mover([1, 0, 0])
+    ship.setPath([[1.5, 0, 0]])
+    const pathFinding = new PathFinding()
+
+    update([ship, parked], 0.05, pathFinding)
+    assert.equal(ship.path.length, 1)
+
+    parked.position[0] = 5
+    for (let frame = 0; frame < 100 && ship.path.length; frame++) {
+        update([ship, parked], 0.05, pathFinding)
+    }
+
+    assert.equal(ship.path.length, 0)
+    assert.ok(Math.hypot(ship.position[0] - 1.5, ship.position[2]) < 0.01)
+})
+
 test('automatic flight accelerates and brakes smoothly on a clear route', () => {
     const ship = mover([0, 0, 0])
     ship.setPath([[10, 0, 0]])

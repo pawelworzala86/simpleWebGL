@@ -446,7 +446,14 @@ export class MovableModel extends ModelGLTF{
             ) < safeDistance
             if (!this.shuttlePaths && distance < stopDistance &&
                 bothNearDestination && destinationsOverlap) {
-                return { position: [...state.position], stop: true }
+                const otherReachedDestination = Math.hypot(
+                    destination[0] - other.position[0],
+                    destination[2] - other.position[2]
+                ) <= 0.005
+                return {
+                    position: [...state.position],
+                    stop: Boolean(other.destination) || otherReachedDestination,
+                }
             }
         }
 
