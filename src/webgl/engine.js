@@ -62,6 +62,7 @@ class Engine {
 
     async run() {
         const { gl, canvas } = this
+        const engine = this
 
         const panelModel = await PanelModel.create(gl, [-1.0, -1.0, 1.0, 1.0], 'panel')
 
@@ -277,6 +278,7 @@ class Engine {
             const modelIndex = models.indexOf(model)
             if (modelIndex === -1) return
 
+            if (engine.activeBuilding === model) engine.setBuilding(null)
             models.splice(modelIndex, 1)
             const selectableIndex = modelsToSelect.indexOf(model)
             if (selectableIndex !== -1) modelsToSelect.splice(selectableIndex, 1)
@@ -287,7 +289,10 @@ class Engine {
             selection.removeModel(model)
 
             for (const other of models) {
-                if (other.attackTarget === model) other.setPath([])
+                if (other.attackTarget === model ||
+                    other.shuttleTargets?.includes(model)) {
+                    other.setPath([])
+                }
             }
             for (const botAI of botAIs) botAI.removeEntity(model)
         }

@@ -25,13 +25,17 @@ export default function installCommands({
 }) {
     const { vec3 } = glMatrix
 
-    function getPathfindingObstacles(model) {
+    function getPathfindingObstacles(model, excludedModel = null) {
         const selectedModels = getSelectedModels()
         const movingObstacles = models
             .filter((other) => other instanceof MovableModel &&
-                other !== model && !selectedModels.includes(other))
+                other !== model && other !== excludedModel &&
+                !selectedModels.includes(other))
             .map(createPathfindingObstacle)
-        return [...constModels, ...movingObstacles]
+        return [
+            ...constModels.filter((other) => other !== excludedModel),
+            ...movingObstacles,
+        ]
     }
 
     function sendSelectedModelsToResource(resource) {
@@ -124,12 +128,13 @@ export default function installCommands({
             model.setShuttlePaths(
                 shuttle.shuttlePaths,
                 resource,
-                shuttle.stationIndex
+                shuttle.stationIndex,
+                [resource, center]
             )
         }
     }
 
-    function sendSelectedBattleShipsToBot(target) {
+    function sendSelectedBattleShipsToTarget(target) {
         const selectedModels = getSelectedModels().filter((model) =>
             model instanceof BattleModel && model.group === playerGroup
         )
@@ -186,7 +191,7 @@ export default function installCommands({
                 const candidatePath = pathFinding.findPath(
                     model.position,
                     candidatePoint,
-                    getPathfindingObstacles(model),
+                    getPathfindingObstacles(model, target),
                     model.collisionRadius
                 )
                 if (!candidatePath) continue
@@ -219,10 +224,11 @@ export default function installCommands({
 
         const [pixelX, pixelY] = getCanvasPixel(event)
         const hit = intersect.get(pixelX, pixelY, projection, camera.getViewMatrix())
-        if (hit && hit.model instanceof MovableModel &&
-            typeof hit.model.group === 'string' &&
-            hit.model.group !== playerGroup) {
-            sendSelectedBattleShipsToBot(hit.model)
+        if (hit && typeof hit.model.group === 'string' &&
+            hit.model.group !== playerGroup &&
+            hit.model.damageable !== false &&
+            hit.model.health > 0) {
+            sendSelectedBattleShipsToTarget(hit.model)
             return
         }
 

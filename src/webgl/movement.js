@@ -91,6 +91,11 @@ export default function updateMovements(
     botAIsByGroup
 ) {
     const movableModels = models.filter((model) => model instanceof MovableModel)
+    for (const model of movableModels) {
+        if (model.shuttleTargets?.some((target) => !models.includes(target))) {
+            model.setPath([])
+        }
+    }
     const movementStates = movableModels.map((model, index) =>
         model.getMovementState(index)
     )

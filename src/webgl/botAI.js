@@ -1,5 +1,6 @@
 import BattleModel from './model/game/battleModel.js'
 import MovableModel from './model/game/movableModel.js'
+import BuildingModel from './model/game/buildingModel.js'
 import CenterModel from './model/game/centerModel.js'
 import ResourceModel from './model/game/resourceModel.js'
 import { createResourceShuttle } from './resourceShuttle.js'
@@ -153,7 +154,8 @@ export class BotAI extends Player {
             ship.setShuttlePaths(
                 shuttle.shuttlePaths,
                 resource,
-                shuttle.stationIndex
+                shuttle.stationIndex,
+                [resource, center]
             )
         }
     }
@@ -179,7 +181,8 @@ export class BotAI extends Player {
         const playerTargets = worldModels.filter((model) =>
             model.group === this.playerGroup &&
             model.damageable !== false &&
-            model.health > 0
+            model.health > 0 &&
+            (model instanceof MovableModel || model instanceof BuildingModel)
         )
         const shots = []
         for (const ship of this.ships) {

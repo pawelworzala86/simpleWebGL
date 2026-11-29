@@ -149,6 +149,7 @@ export class MovableModel extends ModelGLTF{
         this.flightVelocity = vec3.create()
         this.turnSpeed = Math.PI * 2
         this.shuttlePaths = null
+        this.shuttleTargets = null
         this.shuttleLegIndex = 0
         this.resourceModel = null
         this.resourceStationIndex = null
@@ -197,6 +198,7 @@ export class MovableModel extends ModelGLTF{
         this.gatherRequestId++
         if (this.resourceModel) this.resourceModel.releaseStation(this)
         this.shuttlePaths = null
+        this.shuttleTargets = null
         this.resourceModel = null
         this.resourceStationIndex = null
         this.isGathering = false
@@ -220,7 +222,7 @@ export class MovableModel extends ModelGLTF{
         mat4.fromYRotation(this.model, this.rotationY)
     }
 
-    setShuttlePaths(paths, resourceModel, stationIndex){
+    setShuttlePaths(paths, resourceModel, stationIndex, targets = [resourceModel]){
         this.avoidanceAngle = 0
         this.avoidanceClearTime = 0
         this.attackTarget = null
@@ -230,6 +232,7 @@ export class MovableModel extends ModelGLTF{
             this.resourceModel.releaseStation(this)
         }
         this.shuttlePaths = paths
+        this.shuttleTargets = targets
         this.shuttleLegIndex = 0
         this.resourceModel = resourceModel
         this.resourceStationIndex = stationIndex
@@ -258,6 +261,7 @@ export class MovableModel extends ModelGLTF{
                 this.path = []
                 this.pathIndex = 0
                 this.shuttlePaths = null
+                this.shuttleTargets = null
                 resourceModel.releaseStation(this)
                 this.resourceModel = null
                 this.resourceStationIndex = null
@@ -454,6 +458,7 @@ export class MovableModel extends ModelGLTF{
             this.path = []
             this.pathIndex = 0
             this.shuttlePaths = null
+            this.shuttleTargets = null
             return
         }
         if (Number.isFinite(plan.rotationY)) {
