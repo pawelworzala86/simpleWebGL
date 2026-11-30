@@ -1,4 +1,5 @@
 import BuildingModel from './model/game/buildingModel.js'
+import { getFormationSpacing } from './collisionGeometry.js'
 
 export default function createSelection({
     canvas,
@@ -119,7 +120,7 @@ export default function createSelection({
             stats.className = 'unit-stats'
             const values = [
                 ['PRĘDKOŚĆ', `${model.speed.toFixed(1)} m/s`],
-                ['PROMIEŃ KOLIZJI', `${model.collisionRadius.toFixed(2)} m`],
+                ['ODSTĘP FORMACJI', `${getFormationSpacing(model).toFixed(2)} m`],
                 ['KLASA', model.displayClass || 'MOBILNA'],
             ]
             for (const [label, value] of values) {

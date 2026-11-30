@@ -15,6 +15,18 @@ wyznaczana ponownie, także gdy przejście blokują inne jednostki; niedostępny
 cel jest okresowo sprawdzany ponownie. Lot sterowany ręcznie (gdy tryb TPP
 jest włączony) uwzględnia wysokość przeszkód.
 
+Modele glTF i JSON otrzymują niezależną kopię trójkątów jako
+`collisionGeometry` (`position` i `indices` w lokalnym układzie modelu).
+Można zastąpić ją uproszczoną siatką bez zmiany wyglądu; po edycji należy
+przypisać nowy obiekt, aby odświeżyć przyspieszającą strukturę kolizji.
+Kolizje ruchu i pocisków sprawdzają tę siatkę z uwzględnieniem skali,
+obrotu i wysokości, a trasa RTS używa jej na bieżącej wysokości statku.
+Promień służy wyłącznie do rozstawiania formacji i innych przybliżeń
+nawigacyjnych. Pocisk jest reprezentowany przez mały ośmiościan.
+Obrót jest sprawdzany próbkami, a wyszukiwanie zakrętów RTS korzysta z siatki
+o kroku 0,5 jednostki, więc nie każda bardzo wąska lub kręta szczelina
+zostanie automatycznie odnaleziona.
+
 Budowa statków zużywa zasoby: statek wydobywczy kosztuje 20 stali i 5 wodoru,
 a okręt bojowy 40 stali i 10 wodoru. Bot rozwija wydobycie i flotę,
 reaguje na zaobserwowane zagrożenia, a mając co najmniej trzy okręty bojowe

@@ -5,6 +5,7 @@ import BuildingModel from './model/game/buildingModel.js'
 import CenterModel from './model/game/centerModel.js'
 import ResourceModel from './model/game/resourceModel.js'
 import { getStaticObstacles } from './collision.js'
+import { getFormationSpacing } from './collisionGeometry.js'
 import { createResourceShuttle } from './resourceShuttle.js'
 import Player from './player.js'
 
@@ -147,8 +148,8 @@ export class BotAI extends Player {
         this.miningSetupWarning = false
 
         const reservedStations = new Set()
-        const slotSpacing = miners.reduce(
-            (maximum, ship) => Math.max(maximum, ship.collisionRadius * 2 + 0.16),
+        const slotSpacing = worldModels.filter((model) => model instanceof MovableModel).reduce(
+            (maximum, ship) => Math.max(maximum, getFormationSpacing(ship)),
             0
         )
         const reservedResourcePoints = worldModels
@@ -419,7 +420,7 @@ export class BotAI extends Player {
                         const destination = points[index % points.length]
                         index++
                         const path = pathFinding.findPath(
-                            ship.position, destination, obstacles, ship.collisionRadius
+                            ship.position, destination, obstacles, ship
                         )
                         if (!path) continue
                         ship.setPath(path.map(([x, z]) => [x, ship.position[1], z]))
@@ -459,7 +460,7 @@ export class BotAI extends Player {
                         ship.position,
                         destination,
                         getStaticObstacles(worldModels),
-                        ship.collisionRadius
+                        ship
                     )
                     if (!path) {
                         console.warn(`Bot "${this.group}" cannot create an attack path.`)
@@ -483,7 +484,10 @@ export class BotAI extends Player {
             }
             if (time < (this.nextShotByShip.get(ship) || 0)) continue
 
-            ship.faceTarget(target)
+            ship.faceTarget(target, [
+                ...getStaticObstacles(worldModels),
+                ...worldModels.filter((other) => other instanceof MovableModel && other !== ship),
+            ])
             this.nextShotByShip.set(ship, time + 900)
             shots.push({ shooter: ship, target })
         }

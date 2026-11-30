@@ -1,14 +1,23 @@
 import BuildingModel from './model/game/buildingModel.js'
 import ResourceModel from './model/game/resourceModel.js'
+import { sweepModels } from './collisionGeometry.js'
 
 export function getStaticObstacles(models) {
-    const obstacles = models.filter((model) =>
-        model instanceof BuildingModel || model instanceof ResourceModel
-    )
-    for (const obstacle of obstacles) {
-        if (!obstacle.bbox) throw new TypeError('Static obstacles must have a bounding box')
+    for (const model of models) {
+        if ((model instanceof BuildingModel || model instanceof ResourceModel) && !model.collisionGeometry) {
+            throw new TypeError('Static obstacles must have collision geometry')
+        }
     }
-    return obstacles
+    return models.filter((model) => !model.isMovable && model.collisionGeometry)
+}
+
+export function firstModelHit(model, start, end, obstacles) {
+    let first = null
+    for (const obstacle of obstacles) {
+        const hit = sweepModels(model, start, end, obstacle)
+        if (hit && (!first || hit.time < first.time)) first = hit
+    }
+    return first
 }
 
 export function getObstacleBounds(obstacle, radius, clearance = 0, threeDimensional = false) {

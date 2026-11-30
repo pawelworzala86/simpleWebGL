@@ -22,7 +22,7 @@ import BotAI from './botAI.js'
 import Player from './player.js'
 import Scope from './../red/factories/scope.js'
 import Model from './model/model.js'
-import { getObstacleBounds, getStaticObstacles } from './collision.js'
+import { getStaticObstacles, firstModelHit } from './collision.js'
 import { refundResources, trySpendResources } from './resources.js'
 import { createProjectile, updateProjectiles } from './projectiles.js'
 import FogOfWar from './fogOfWar.js'
@@ -379,23 +379,8 @@ class Engine {
                     const angle = index * Math.PI / 12
                     const x = center.position[0] + Math.cos(angle) * radius
                     const z = center.position[2] + Math.sin(angle) * radius
-                    const blockedByStaticModel = obstacles.some((obstacle) => {
-                        const [[minX, maxX], [minZ, maxZ]] =
-                            getObstacleBounds(obstacle, unitRadius, 0.05)
-                        return x >= minX && x <= maxX && z >= minZ && z <= maxZ
-                    })
-                    if (blockedByStaticModel) continue
-
-                    const overlapsAnotherUnit = movableModels.some((other) => {
-                        const otherRadius = Number.isFinite(other.collisionRadius)
-                            ? other.collisionRadius
-                            : 0
-                        return Math.hypot(
-                            x - other.position[0],
-                            z - other.position[2]
-                        ) < unitRadius + otherRadius + 0.15
-                    })
-                    if (!overlapsAnotherUnit) {
+                    const position = [x, center.position[1], z]
+                    if (!firstModelHit(unit, position, position, [...obstacles, ...movableModels])) {
                         return [x, center.position[1], z]
                     }
                 }
@@ -653,7 +638,10 @@ class Engine {
                 )
                 if (distance > model.attackRange) continue
 
-                model.faceTarget(target)
+                model.faceTarget(target, [
+                    ...getStaticObstacles(engine.models),
+                    ...engine.models.filter((other) => other instanceof MovableModel && other !== model),
+                ])
                 let weapon = weaponCooldowns.get(model)
                 if (!weapon || weapon.target !== target) {
                     weapon = { target, nextShot: 0 }

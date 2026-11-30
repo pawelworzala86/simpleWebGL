@@ -24,6 +24,18 @@ const { trySpendResources } = await import('../src/webgl/resources.js')
 const { firstObstacleHit } = await import('../src/webgl/collision.js')
 const { default: installCommands } = await import('../src/webgl/commands.js')
 const { createProjectile, updateProjectiles } = await import('../src/webgl/projectiles.js')
+const { sweepModels } = await import('../src/webgl/collisionGeometry.js')
+
+function boxGeometry(min, max) {
+    const [x0, y0, z0] = min
+    const [x1, y1, z1] = max
+    return {
+        position: [x0,y0,z0, x1,y0,z0, x1,y1,z0, x0,y1,z0,
+            x0,y0,z1, x1,y0,z1, x1,y1,z1, x0,y1,z1],
+        indices: [0,1,2, 0,2,3, 4,5,6, 4,6,7, 0,3,7, 0,7,4,
+            1,2,6, 1,6,5, 0,1,5, 0,5,4, 3,2,6, 3,6,7],
+    }
+}
 
 function mover(position, radius = 0.3) {
     const model = Object.create(MovableModel.prototype)
@@ -39,6 +51,14 @@ function mover(position, radius = 0.3) {
         isPlayerControlled: false, attackTarget: null, attackRange: 0,
         pathRetryTime: 0, pathBlockedWarning: false,
         trafficProgressPath: null, trafficBestDistance: 0, trafficWaitTime: 0,
+        collisionGeometry: boxGeometry(
+            [-radius - 0.05, -radius - 0.05, -radius - 0.05],
+            [radius + 0.05, radius + 0.05, radius + 0.05]
+        ),
+        bbox: {
+            min: [-radius - 0.05, -radius - 0.05, -radius - 0.05],
+            max: [radius + 0.05, radius + 0.05, radius + 0.05],
+        },
     })
     return model
 }
@@ -49,6 +69,18 @@ function obstacle(type, position, halfSize = 1) {
         position,
         bbox: { min: [-halfSize, -halfSize, -halfSize], max: [halfSize, halfSize, halfSize] },
     })
+    let previousBounds
+    let geometry
+    Object.defineProperty(model, 'collisionGeometry', {
+        get() {
+            if (previousBounds !== this.bbox) {
+                previousBounds = this.bbox
+                geometry = boxGeometry(this.bbox.min, this.bbox.max)
+            }
+            return geometry
+        },
+        configurable: true,
+    })
     return model
 }
 
@@ -57,11 +89,7 @@ function update(models, dt, pathFinding = new PathFinding()) {
 }
 
 function isOutside(model, staticModel) {
-    const margin = model.collisionRadius + 0.05 - 1e-5
-    const x = model.position[0] - staticModel.position[0]
-    const z = model.position[2] - staticModel.position[2]
-    return x <= staticModel.bbox.min[0] - margin || x >= staticModel.bbox.max[0] + margin ||
-        z <= staticModel.bbox.min[2] - margin || z >= staticModel.bbox.max[2] + margin
+    return sweepModels(model, model.position, model.position, staticModel) === null
 }
 
 test('starting layouts keep bases apart and provide nearby, scattered resources', () => {
@@ -437,6 +465,46 @@ test('player flight is swept against obstacles and can fly above them', () => {
     highShip.flightVelocity[0] = 10
     highShip.updatePlayerFlight({}, 1, [block])
     assert.ok(highShip.position[0] > 0)
+})
+
+test('automatic and player-controlled ships fly through a geometric gap', () => {
+    const upper = obstacle(BuildingModel, [0, 0, 0.65])
+    const lower = obstacle(BuildingModel, [0, 0, -0.65])
+    upper.bbox = lower.bbox = { min: [-1, -1, -0.3], max: [1, 1, 0.3] }
+    const automatic = mover([-3, 0, 0], 0.1)
+    automatic.collisionRadius = 2
+    automatic.setPath([[3, 0, 0]])
+    for (let frame = 0; frame < 300 && automatic.path.length; frame++) {
+        update([automatic, upper, lower], 0.05)
+    }
+    assert.ok(automatic.position[0] > 2.99)
+    const player = mover([-3, 0, 0], 0.1)
+    player.collisionRadius = 2
+    player.flightVelocity[0] = 10
+    player.updatePlayerFlight({}, 1, [upper, lower])
+    assert.ok(player.position[0] > 1.5)
+})
+
+test('parallel ships pass closely without using their formation radii as colliders', () => {
+    const first = mover([-3, 0, 0], 0.05)
+    const second = mover([-3, 0, 0.5], 0.05)
+    first.collisionRadius = second.collisionRadius = 2
+    first.setPath([[3, 0, 0]])
+    second.setPath([[3, 0, 0.5]])
+    for (let frame = 0; frame < 300 && (first.path.length || second.path.length); frame++) {
+        update([first, second], 0.05)
+    }
+    assert.ok(first.position[0] > 2.99)
+    assert.ok(second.position[0] > 2.99)
+})
+
+test('player cannot rotate collision geometry through an adjacent obstacle', () => {
+    const ship = mover([0, 0, 0])
+    ship.collisionGeometry = boxGeometry([-1, -0.1, -0.1], [1, 0.1, 0.1])
+    const block = obstacle(BuildingModel, [0, 0, 0.8], 0.1)
+    ship.turnPlayer(Math.PI / 2 / 0.0025, 0, [block])
+    assert.equal(ship.rotationY, 0)
+    assert.ok(isOutside(ship, block))
 })
 
 test('player flight collides with the ground without blocking upward movement', () => {
@@ -966,6 +1034,27 @@ test('projectiles damage the first enemy hit, not the intended target or allies'
     assert.equal(ally.health, 100)
     assert.equal(blocker.health, 75)
     assert.equal(target.health, 100)
+})
+
+test('a projectile can fly through a gap inside a model bounding box', () => {
+    const shooter = mover([0, 0, 0])
+    shooter.group = 'player'
+    const target = mover([4, 0, 0])
+    target.group = 'bot'
+    target.health = 100
+    target.collisionRadius = 2
+    const geometry = boxGeometry([-0.2, -0.5, -0.2], [0.2, 0.5, 0.2])
+    target.collisionGeometry = {
+        position: [
+            ...geometry.position.map((value, index) => index % 3 === 2 ? value - 0.7 : value),
+            ...geometry.position.map((value, index) => index % 3 === 2 ? value + 0.7 : value),
+        ],
+        indices: [...geometry.indices, ...geometry.indices.map((index) => index + 8)],
+    }
+    const projectiles = [createProjectile(shooter, target)]
+    updateProjectiles(projectiles, [target], new Map(), 0.5, () => assert.fail('The shot passes through the gap'))
+    assert.equal(projectiles.length, 1)
+    assert.ok(projectiles[0].position[0] > target.position[0])
 })
 
 test('a fast ship can dodge a shot and shots do not home on their target', () => {

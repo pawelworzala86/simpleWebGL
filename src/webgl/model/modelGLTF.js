@@ -4,6 +4,7 @@ import GLTFloader from './loaders/gltf.js'
 import Scene from './../scene.js'
 import TexturedMaterial from './../material/texturedMaterial.js'
 import Texture from './../texture.js'
+import { copyCollisionGeometry } from './../collisionGeometry.js'
 
 const { mat4 } = glMatrix
 
@@ -85,6 +86,7 @@ export class ModelGLTF extends Model{
             model.childrens.push(await createNode(nodeIndex))
         }
 
+        model.collisionGeometry = copyCollisionGeometry(model)
         model.calculateBBox()
         
         return model

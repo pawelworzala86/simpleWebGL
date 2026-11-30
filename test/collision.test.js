@@ -1,0 +1,158 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { runInNewContext } from 'node:vm'
+
+const context = {}
+runInNewContext(readFileSync(new URL('../dist/gl-matrix-min.js', import.meta.url), 'utf8'), context)
+globalThis.glMatrix = context.glMatrix
+
+const { copyCollisionGeometry, sweepModels } = await import('../src/webgl/collisionGeometry.js')
+const { default: PathFinding } = await import('../src/webgl/pathFinding.js')
+const { default: ModelGLTF } = await import('../src/webgl/model/modelGLTF.js')
+const { default: ModelJSON } = await import('../src/webgl/model/modelJSON.js')
+const { default: PanelModel } = await import('../src/webgl/model/panelModel.js')
+const { default: MovableModel } = await import('../src/webgl/model/game/movableModel.js')
+const { getStaticObstacles } = await import('../src/webgl/collision.js')
+const { default: http } = await import('../src/http.js')
+const { default: Shader } = await import('../src/webgl/shader.js')
+const { default: Texture } = await import('../src/webgl/texture.js')
+
+function box(x, y, z) {
+    return {
+        position: [-x,-y,-z, x,-y,-z, x,y,-z, -x,y,-z, -x,-y,z, x,-y,z, x,y,z, -x,y,z],
+        indices: [0,1,2, 0,2,3, 4,5,6, 4,6,7, 0,3,7, 0,7,4,
+            1,2,6, 1,6,5, 0,1,5, 0,5,4, 3,2,6, 3,6,7],
+    }
+}
+
+function model(geometry, position = [0, 0, 0]) {
+    return {
+        collisionGeometry: geometry,
+        position,
+        model: glMatrix.mat4.create(),
+        scale: 1,
+        collisionRadius: 2,
+        bbox: { min: [-2, -2, -2], max: [2, 2, 2] },
+    }
+}
+
+test('collision geometry copies triangles and bakes nested transforms', () => {
+    const geometry = box(1, 1, 1)
+    const transform = glMatrix.mat4.create()
+    glMatrix.mat4.fromTranslation(transform, [3, 0, 0])
+    const copied = copyCollisionGeometry({
+        childrens: [{ model: transform, childrens: [{ geometry, type: 4 }] }],
+    })
+    assert.equal(copied.position[0], 2)
+    geometry.position[0] = 100
+    geometry.indices[0] = 7
+    assert.equal(copied.position[0], 2)
+    assert.equal(copied.indices[0], 0)
+})
+
+test('all bundled model loaders initialize independent collision geometry', async () => {
+    const get = http.get
+    const createShader = Shader.create
+    const white = Texture.createWhiteTexture
+    const loadTexture = Texture.load
+    http.get = async (url, type) => {
+        const data = readFileSync(new URL(`..${url}`, import.meta.url))
+        return type === 'json' ? JSON.parse(data) : data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength)
+    }
+    Shader.create = async () => ({})
+    Texture.createWhiteTexture = () => ({})
+    Texture.load = () => ({})
+    const gl = {
+        POINTS: 0, LINES: 1, LINE_LOOP: 2, LINE_STRIP: 3,
+        TRIANGLES: 4, TRIANGLE_STRIP: 5, TRIANGLE_FAN: 6,
+        createBuffer: () => ({}), bindBuffer() {}, bufferData() {},
+    }
+    try {
+        const loadedModels = {}
+        for (const name of ['base', 'battle', 'box', 'meteors', 'ship', 'spy']) {
+            const loaded = await ModelGLTF.create(gl, name)
+            assert.ok(loaded.collisionGeometry.position.length > 0, name)
+            assert.ok(loaded.collisionGeometry.indices.length > 0, name)
+            loadedModels[name] = loaded
+        }
+        loadedModels.ship.scale = 0.15
+        loadedModels.meteors.scale = 0.35
+        assert.ok(sweepModels(loadedModels.ship, [-10, 0, 0], [10, 0, 0],
+            loadedModels.meteors, [0, 0, 0]))
+        const json = await ModelJSON.create(gl, 'box')
+        assert.notEqual(json.collisionGeometry.position, json.geometry.position)
+        assert.deepEqual(json.collisionGeometry.indices, json.geometry.indices)
+        const panel = await PanelModel.create(gl, [-1, -1, 1, 1])
+        assert.deepEqual(panel.collisionGeometry.position, panel.geometry.position)
+        assert.notEqual(panel.collisionGeometry.position, panel.geometry.position)
+    } finally {
+        http.get = get
+        Shader.create = createShader
+        Texture.createWhiteTexture = white
+        Texture.load = loadTexture
+    }
+})
+
+test('swept meshes permit narrow gaps and detect fast impacts', () => {
+    const ship = model(box(0.2, 0.2, 0.2), [-3, 0, 0])
+    const upper = model(box(1, 1, 0.3), [0, 0, 0.6])
+    const lower = model(box(1, 1, 0.3), [0, 0, -0.6])
+    assert.equal(sweepModels(ship, ship.position, [3, 0, 0], upper), null)
+    assert.equal(sweepModels(ship, ship.position, [3, 0, 0], lower), null)
+    const hit = sweepModels(ship, ship.position, [3, 0, 0.2], upper)
+    assert.ok(hit && hit.time > 0 && hit.time < 1)
+    const moving = model(box(0.2, 0.2, 0.2), [0, 0, -3])
+    assert.ok(sweepModels(ship, ship.position, [3, 0, 0], moving, moving.position, [0, 0, 3]))
+})
+
+test('mesh collision respects rotation, scale, height and replacement geometry', () => {
+    const ship = model(box(0.15, 0.15, 0.15), [-3, 0, 0.8])
+    const obstacle = model(box(1.5, 0.4, 0.2))
+    assert.equal(sweepModels(ship, ship.position, [3, 0, 0.8], obstacle), null)
+    glMatrix.mat4.fromYRotation(obstacle.model, Math.PI / 2)
+    assert.ok(sweepModels(ship, ship.position, [3, 0, 0.8], obstacle))
+    obstacle.scale = 0.25
+    assert.equal(sweepModels(ship, ship.position, [3, 0, 0.8], obstacle), null)
+    obstacle.collisionGeometry = box(4, 4, 4)
+    assert.ok(sweepModels(ship, ship.position, [3, 0, 0.8], obstacle))
+    ship.position[1] = 3
+    assert.equal(sweepModels(ship, ship.position, [3, 3, 0.8], obstacle), null)
+})
+
+test('stationary containment and pathfinding through a gap use collision geometry', () => {
+    const ship = model(box(0.2, 0.2, 0.2), [-3, 0, 0])
+    const enclosing = model(box(1, 1, 1))
+    assert.ok(sweepModels(ship, [0, 0, 0], [0, 0, 0], enclosing))
+    assert.equal(sweepModels(ship, [0, 0, 0], [3, 0, 0], enclosing), null)
+    const upper = model(box(1, 1, 0.3), [0, 0, 0.6])
+    const lower = model(box(1, 1, 0.3), [0, 0, -0.6])
+    const path = new PathFinding().findPath(ship.position, [3, 0, 0], [upper, lower], ship)
+    assert.deepEqual(path, [[3, 0]])
+})
+
+test('touching surfaces block inward motion but not separation', () => {
+    const ship = model(box(0.25, 0.25, 0.25), [-1.25, 0, 0])
+    const obstacle = model(box(1, 1, 1))
+    assert.ok(sweepModels(ship, ship.position, [-1, 0, 0], obstacle))
+    assert.equal(sweepModels(ship, ship.position, [-2, 0, 0], obstacle), null)
+})
+
+test('open meshes do not create an artificial solid behind a triangle', () => {
+    const ship = model(box(0.1, 0.1, 0.1), [-0.5, 0, 0])
+    const wall = model({
+        position: [0, -2, -2, 0, 2, -2, 0, 0, 2],
+        indices: [0, 1, 2],
+    })
+
+    assert.equal(sweepModels(ship, ship.position, ship.position, wall), null)
+    assert.ok(sweepModels(ship, ship.position, [0.5, 0, 0], wall))
+})
+
+test('ordinary loaded models with collision geometry are static obstacles', () => {
+    const obstacle = Object.create(ModelGLTF.prototype)
+    obstacle.collisionGeometry = box(1, 1, 1)
+    const mover = Object.create(MovableModel.prototype)
+    mover.collisionGeometry = box(0.1, 0.1, 0.1)
+    assert.deepEqual(getStaticObstacles([obstacle, mover, {}]), [obstacle])
+})

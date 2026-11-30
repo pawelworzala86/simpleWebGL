@@ -1,3 +1,5 @@
+import { getFormationSpacing } from './collisionGeometry.js'
+
 export function getApproachPoint(
     target,
     direction,
@@ -48,7 +50,7 @@ export function createResourceShuttle(
         reservedResourcePoints = [],
         reservedCenterPoints = [],
         candidateOffsets = [0],
-        slotSpacing = model.collisionRadius * 2 + 0.16,
+        slotSpacing = getFormationSpacing(model),
     } = {}
 ){
     const directionLength = Math.hypot(
@@ -121,19 +123,19 @@ export function createResourceShuttle(
                     model.position,
                     resourcePoint,
                     obstacles,
-                    model.collisionRadius
+                    model
                 )
                 const pathToCenter = pathFinding.findPath(
                     resourcePoint,
                     centerPoint,
                     obstacles,
-                    model.collisionRadius
+                    model
                 )
                 const pathToResourceAgain = pathFinding.findPath(
                     centerPoint,
                     resourcePoint,
                     obstacles,
-                    model.collisionRadius
+                    model
                 )
                 if (!pathToResource || !pathToCenter || !pathToResourceAgain) continue
 

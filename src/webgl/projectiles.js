@@ -1,5 +1,6 @@
 import MovableModel from './model/game/movableModel.js'
 import BuildingModel from './model/game/buildingModel.js'
+import { sweepModels } from './collisionGeometry.js'
 
 const projectileSpeed = 12
 const projectileRadius = 0.035
@@ -37,36 +38,17 @@ export function createProjectile(shooter, target) {
     }
 }
 
-function sphereHit(start, motion, radius) {
-    const c = start.reduce((sum, value) => sum + value * value, 0) - radius * radius
-    if (c <= 0) return 0
-    const a = motion.reduce((sum, value) => sum + value * value, 0)
-    if (a < 1e-12) return null
-    const b = 2 * start.reduce((sum, value, axis) => sum + value * motion[axis], 0)
-    const discriminant = b * b - 4 * a * c
-    if (discriminant < 0) return null
-    const time = (-b - Math.sqrt(discriminant)) / (2 * a)
-    return time >= 0 && time <= 1 ? time : null
-}
-
-function boundsHit(start, motion, bbox, radius) {
-    let entry = 0
-    let exit = 1
-    for (let axis = 0; axis < 3; axis++) {
-        const min = bbox.min[axis] - radius
-        const max = bbox.max[axis] + radius
-        if (Math.abs(motion[axis]) < 1e-12) {
-            if (start[axis] < min || start[axis] > max) return null
-            continue
-        }
-        let near = (min - start[axis]) / motion[axis]
-        let far = (max - start[axis]) / motion[axis]
-        if (near > far) [near, far] = [far, near]
-        entry = Math.max(entry, near)
-        exit = Math.min(exit, far)
-        if (entry > exit) return null
+const projectileModels = new Map()
+function projectileModel(radius) {
+    if (!projectileModels.has(radius)) {
+        projectileModels.set(radius, {
+            collisionGeometry: {
+                position: [radius, 0, 0, -radius, 0, 0, 0, radius, 0, 0, -radius, 0, 0, 0, radius, 0, 0, -radius],
+                indices: [0, 2, 4, 4, 2, 1, 1, 2, 5, 5, 2, 0, 4, 3, 0, 1, 3, 4, 5, 3, 1, 0, 3, 5],
+            },
+        })
     }
-    return entry
+    return projectileModels.get(radius)
 }
 
 export function updateProjectiles(projectiles, models, previousPositions, deltaTime, onHit) {
@@ -84,21 +66,14 @@ export function updateProjectiles(projectiles, models, previousPositions, deltaT
                 model.damageable === false || model.health <= 0) continue
 
             const previous = previousPositions.get(model) || model.position
-            const start = projectile.position.map((value, axis) => value - previous[axis])
-            const relativeMotion = motion.map((value, axis) =>
-                value - (model.position[axis] - previous[axis]) * fraction
+            const end = projectile.position.map((value, axis) => value + motion[axis])
+            const targetEnd = previous.map((value, axis) =>
+                value + (model.position[axis] - value) * fraction
             )
-            let hit
-            if (model instanceof MovableModel) {
-                start[1] -= targetHeight(model)
-                hit = sphereHit(start, relativeMotion, model.collisionRadius + projectile.radius)
-            } else if (model.bbox) {
-                hit = boundsHit(start, relativeMotion, model.bbox, projectile.radius)
-            } else {
-                throw new TypeError('Damageable buildings must have a bounding box.')
-            }
-            if (hit !== null && (!firstHit || hit < firstHit.time)) {
-                firstHit = { model, time: hit }
+            const hit = sweepModels(projectileModel(projectile.radius),
+                projectile.position, end, model, previous, targetEnd)
+            if (hit && (!firstHit || hit.time < firstHit.time)) {
+                firstHit = { model, time: hit.time }
             }
         }
 

@@ -1,5 +1,6 @@
 import ModelGLTF from './../../../webgl/model/modelGLTF.js'
-import { firstObstacleHit } from '../../collision.js'
+import { firstModelHit } from '../../collision.js'
+import { sweepModels } from '../../collisionGeometry.js'
 
 const { mat4, vec3 } = glMatrix
 
@@ -34,49 +35,22 @@ function getAvoidanceMovement(model, state, states, obstacles, desiredX, desired
         const movementX = state.velocity[0] + changeX * changeScale
         const movementZ = state.velocity[1] + changeZ * changeScale
         let collisionRisk = 0
-        const staticHit = firstObstacleHit(
-            [state.position[0], state.position[2]],
-            [state.position[0] + movementX * deltaTime, state.position[2] + movementZ * deltaTime],
-            obstacles,
-            state.radius,
-            0.05
+        const staticHit = firstModelHit(
+            model, state.position,
+            [state.position[0] + movementX * deltaTime, state.position[1], state.position[2] + movementZ * deltaTime],
+            obstacles
         )
         if (staticHit) collisionRisk += 10
 
         for (const other of states) {
             if (other.model === model) continue
 
-            const relativeX = other.position[0] - state.position[0]
-            const relativeZ = other.position[2] - state.position[2]
-            const currentDistance = Math.hypot(relativeX, relativeZ)
-            const safeDistance = state.radius + other.radius + 0.08
-            const otherVelocityX = other.velocity[0]
-            const otherVelocityZ = other.velocity[1]
-            const relativeVelocityX = otherVelocityX - movementX
-            const relativeVelocityZ = otherVelocityZ - movementZ
-            const relativeSpeedSquared =
-                relativeVelocityX * relativeVelocityX +
-                relativeVelocityZ * relativeVelocityZ
-            const closestTime = relativeSpeedSquared > 1e-8
-                ? Math.max(0, Math.min(
-                    1.5,
-                    -(relativeX * relativeVelocityX + relativeZ * relativeVelocityZ) /
-                        relativeSpeedSquared
-                ))
-                : 0
-            const closestDistance = Math.hypot(
-                relativeX + relativeVelocityX * closestTime,
-                relativeZ + relativeVelocityZ * closestTime
+            const hit = sweepModels(model, state.position,
+                [state.position[0] + movementX * 1.5, state.position[1], state.position[2] + movementZ * 1.5],
+                other.model, other.position,
+                [other.position[0] + other.velocity[0] * 1.5, other.position[1], other.position[2] + other.velocity[1] * 1.5]
             )
-
-            if (currentDistance < safeDistance) {
-                const awayX = state.position[0] - other.position[0]
-                const awayZ = state.position[2] - other.position[2]
-                const separationSpeed = movementX * awayX + movementZ * awayZ
-                if (separationSpeed < 0) collisionRisk += 2
-            } else if (closestTime > 0 && closestDistance < safeDistance) {
-                collisionRisk += (safeDistance - closestDistance) / safeDistance
-            }
+            if (hit) collisionRisk += 1 - hit.time * 0.5
         }
 
         const progress = (movementX * desiredX + movementZ * desiredZ) /
@@ -135,21 +109,16 @@ function getAvoidanceMovement(model, state, states, obstacles, desiredX, desired
 }
 
 export function createPathfindingObstacle(model){
-    const radius = Number.isFinite(model.collisionRadius)
-        ? Math.max(0, model.collisionRadius)
-        : 0
-    return {
-        position: model.position,
-        bbox: {
-            min: [-radius, 0, -radius],
-            max: [radius, 0, radius],
-        },
-    }
+    return model
 }
 
 export class MovableModel extends ModelGLTF{
     static modelName = 'ship'
     static modelScale = 0.15
+
+    get isMovable(){
+        return true
+    }
 
     constructor(gl){
         super(gl,'box')
@@ -245,12 +214,19 @@ export class MovableModel extends ModelGLTF{
         this.attackRange = range
     }
 
-    faceTarget(target){
+    faceTarget(target, obstacles = []){
         const directionX = target.position[0] - this.position[0]
         const directionZ = target.position[2] - this.position[2]
         if (Math.hypot(directionX, directionZ) < 1e-8) return
 
-        this.rotationY = Math.atan2(directionX, directionZ)
+        const desired = Math.atan2(directionX, directionZ)
+        const rotationY = this.rotationY + Math.atan2(
+            Math.sin(desired - this.rotationY), Math.cos(desired - this.rotationY)
+        )
+        if (!this.canRotateTo(rotationY, 0, 0, this.position, this.position, obstacles)) return
+        this.rotationY = rotationY
+        this.pitch = 0
+        this.roll = 0
         mat4.fromYRotation(this.model, this.rotationY)
     }
 
@@ -365,7 +341,7 @@ export class MovableModel extends ModelGLTF{
         for (let iteration = 0; iteration < 3 && remaining > 1e-8; iteration++) {
             const start = Array.from(this.position)
             const end = start.map((value, axis) => value + this.flightVelocity[axis] * remaining)
-            let hit = firstObstacleHit(start, end, obstacles, this.collisionRadius, 0.05, true)
+            let hit = firstModelHit(this, start, end, obstacles)
             let hitFloor = false
             if (floorY !== null && end[1] < floorY) {
                 const floorHit = {
@@ -373,6 +349,7 @@ export class MovableModel extends ModelGLTF{
                         ? 0
                         : (start[1] - floorY) / (start[1] - end[1]),
                     axis: 1,
+                    normal: [0, 1, 0],
                 }
                 if (!hit || floorHit.time < hit.time) {
                     hit = floorHit
@@ -389,24 +366,66 @@ export class MovableModel extends ModelGLTF{
             }
             if (hitFloor) this.position[1] = floorY
             remaining *= 1 - fraction
-            this.flightVelocity[hit.axis] = 0
+            const normal = hit.normal
+            const speedIntoSurface = vec3.dot(this.flightVelocity, normal)
+            if (speedIntoSurface < 0) {
+                vec3.scaleAndAdd(this.flightVelocity, this.flightVelocity, normal, -speedIntoSurface)
+            } else if (!hitFloor && vec3.squaredLength(normal) === 0) {
+                vec3.set(this.flightVelocity, 0, 0, 0)
+            }
         }
 
         this.targetRoll *= Math.exp(-4 * deltaTime)
         const rollSmoothing = 1 - Math.exp(-5 * deltaTime)
-        this.roll += (this.targetRoll - this.roll) * rollSmoothing
+        const roll = this.roll + (this.targetRoll - this.roll) * rollSmoothing
+        if (this.canRotateTo(this.rotationY, this.pitch, roll,
+            this.position, this.position, obstacles)) this.roll = roll
         this.updatePlayerRotation()
     }
 
-    turnPlayer(mouseDeltaX, mouseDeltaY){
+    turnPlayer(mouseDeltaX, mouseDeltaY, obstacles = []){
         const sensitivity = 0.0025
-        this.rotationY += mouseDeltaX * sensitivity
-        this.pitch = Math.max(
+        const rotationY = this.rotationY + mouseDeltaX * sensitivity
+        const pitch = Math.max(
             -1.25,
             Math.min(1.25, this.pitch - mouseDeltaY * sensitivity)
         )
+        if (!this.canRotateTo(rotationY, pitch, this.roll,
+            this.position, this.position, obstacles)) return
+        this.rotationY = rotationY
+        this.pitch = pitch
         this.targetRoll = Math.max(-0.45, Math.min(0.45, -mouseDeltaX * 0.002))
         this.updatePlayerRotation()
+    }
+
+    canRotateTo(rotationY, pitch, roll, start, end, obstacles){
+        const difference = Math.max(
+            Math.abs(rotationY - this.rotationY),
+            Math.abs(pitch - this.pitch),
+            Math.abs(roll - this.roll)
+        )
+        if (difference < 1e-8 || obstacles.length === 0) return true
+        const original = this.model
+        const steps = Math.ceil(difference / 0.05)
+        try {
+            for (let step = 1; step <= steps; step++) {
+                const fraction = step / steps
+                const yaw = mat4.fromYRotation(mat4.create(),
+                    this.rotationY + (rotationY - this.rotationY) * fraction)
+                const pitchMatrix = mat4.fromXRotation(mat4.create(),
+                    -(this.pitch + (pitch - this.pitch) * fraction))
+                const rollMatrix = mat4.fromZRotation(mat4.create(),
+                    this.roll + (roll - this.roll) * fraction)
+                this.model = mat4.multiply(mat4.create(), yaw, pitchMatrix)
+                mat4.multiply(this.model, this.model, rollMatrix)
+                if (firstModelHit(this, start, start, obstacles) ||
+                    firstModelHit(this, end, end, obstacles) ||
+                    firstModelHit(this, start, end, obstacles)) return false
+            }
+            return true
+        } finally {
+            this.model = original
+        }
     }
 
     updatePlayerRotation(){
@@ -467,12 +486,17 @@ export class MovableModel extends ModelGLTF{
                 destination[0] - otherDestination[0],
                 destination[2] - otherDestination[2]
             ) < safeDistance
-            if (!this.shuttlePaths && distance < stopDistance &&
-                bothNearDestination && destinationsOverlap) {
-                const otherReachedDestination = Math.hypot(
-                    destination[0] - other.position[0],
-                    destination[2] - other.position[2]
-                ) <= 0.005
+            const otherReachedDestination = Math.hypot(
+                destination[0] - other.position[0],
+                destination[2] - other.position[2]
+            ) <= 0.005
+            const nearOccupiedDestination = otherReachedDestination &&
+                distance < safeDistance * 1.8 &&
+                state.distanceToDestination < safeDistance * 1.8
+            if (!this.shuttlePaths && destinationsOverlap &&
+                ((distance < stopDistance && bothNearDestination) || nearOccupiedDestination)) {
+                if (!sweepModels(this, destination, destination,
+                    other.model, otherDestination, otherDestination)) continue
                 return {
                     position: [...state.position],
                     stop: Boolean(other.destination) || otherReachedDestination,
@@ -486,12 +510,9 @@ export class MovableModel extends ModelGLTF{
                 .map((other) => createPathfindingObstacle(other.model))
             for (let index = this.path.length - 1; index > this.pathIndex; index--) {
                 const point = this.path[index]
-                if (!firstObstacleHit(
-                    [state.position[0], state.position[2]],
-                    [point[0], point[2]],
-                    [...obstacles, ...movingObstacles],
-                    state.radius,
-                    0.05
+                if (!firstModelHit(
+                    this, state.position, point,
+                    [...obstacles, ...movingObstacles]
                 )) {
                     this.pathIndex = index
                     break
@@ -557,15 +578,20 @@ export class MovableModel extends ModelGLTF{
         }
     }
 
-    applyMovementPlan(plan, deltaTime = 0){
+    applyMovementPlan(plan, deltaTime = 0, obstacles = []){
         if (!plan) {
             this.movementVelocity[0] = 0
             this.movementVelocity[1] = 0
             if (!this.isPlayerControlled && (this.roll !== 0 || this.pitch !== 0)) {
                 const smoothing = Math.exp(-5 * deltaTime)
-                this.roll *= smoothing
-                this.pitch *= smoothing
-                this.updatePlayerRotation()
+                const roll = this.roll * smoothing
+                const pitch = this.pitch * smoothing
+                if (this.canRotateTo(this.rotationY, pitch, roll,
+                    this.position, this.position, obstacles)) {
+                    this.roll = roll
+                    this.pitch = pitch
+                    this.updatePlayerRotation()
+                }
             }
             return
         }

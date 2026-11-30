@@ -5,6 +5,7 @@ import MovableModel, {
 } from './model/game/movableModel.js'
 import ResourceModel from './model/game/resourceModel.js'
 import { getStaticObstacles } from './collision.js'
+import { getFormationSpacing } from './collisionGeometry.js'
 import {
     createResourceShuttle,
     getApproachPoint,
@@ -68,7 +69,7 @@ export default function installCommands({
             return candidateDistance < nearestDistance ? candidate : nearest
         })
         const slotSpacing = selectedModels.reduce(
-            (maximum, model) => Math.max(maximum, model.collisionRadius * 2 + 0.16),
+            (maximum, model) => Math.max(maximum, getFormationSpacing(model)),
             0
         )
         const reservedResourceStations = new Set()
@@ -154,7 +155,7 @@ export default function installCommands({
             ]
             : [1, 0]
         const slotSpacing = selectedModels.reduce(
-            (maximum, model) => Math.max(maximum, model.collisionRadius * 2 + 0.16),
+            (maximum, model) => Math.max(maximum, getFormationSpacing(model)),
             0
         )
         const reservedPoints = []
@@ -193,7 +194,7 @@ export default function installCommands({
                     model.position,
                     candidatePoint,
                     getPathfindingObstacles(model, target),
-                    model.collisionRadius
+                    model
                 )
                 if (!candidatePath) continue
                 attackPoint = candidatePoint
@@ -246,7 +247,7 @@ export default function installCommands({
         const columns = Math.ceil(Math.sqrt(selectedModels.length))
         const rows = Math.ceil(selectedModels.length / columns)
         const spacing = selectedModels.reduce(
-            (maximum, model) => Math.max(maximum, model.collisionRadius * 2 + 0.16),
+            (maximum, model) => Math.max(maximum, getFormationSpacing(model)),
             0.7
         )
         const offsets = selectedModels.map((model, index) => [
@@ -270,7 +271,7 @@ export default function installCommands({
                     model.position,
                     destinations[index],
                     getPathfindingObstacles(model),
-                    model.collisionRadius
+                    model
                 )
             )
             if (candidatePaths.every((path) => path !== null)) {
@@ -285,7 +286,7 @@ export default function installCommands({
                     selectedModels[i].position,
                     point,
                     getPathfindingObstacles(selectedModels[i]),
-                    selectedModels[i].collisionRadius
+                    selectedModels[i]
                 )
             if (!path) console.warn('Cannot create a path for a selected movable model.')
             selectedModels[i].setPath(path ? path.map(([x, z]) =>

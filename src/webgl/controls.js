@@ -64,7 +64,7 @@ export class Controls{
         
         canvas.addEventListener('mousemove', (e) => {
             if (this.camera.mode === 'TPP') {
-                this.controlledModel.turnPlayer(e.movementX, e.movementY)
+                this.controlledModel.turnPlayer(e.movementX, e.movementY, this.getFlightObstacles())
             } else if (isRotating) {
                 this.camera.processMouseOrbit(e.movementX, -e.movementY);
             }
@@ -78,27 +78,24 @@ export class Controls{
         // Blokada menu kontekstowego po kliknięciu prawym klawiszem
         canvas.addEventListener('contextmenu', e => e.preventDefault());
     }
+    getFlightObstacles() {
+        const models = this.getModels()
+        return [
+            ...getStaticObstacles(models),
+            ...models.filter((model) =>
+                model instanceof MovableModel && model !== this.controlledModel
+            ),
+        ]
+    }
+
     processInput(dt) {
         if (this.camera.mode === 'TPP') {
-            const models = this.getModels()
-            const obstacles = [
-                ...getStaticObstacles(models),
-                ...models.filter((model) =>
-                    model instanceof MovableModel && model !== this.controlledModel
-                ).map((model) => ({
-                    position: model.position,
-                    bbox: {
-                        min: Array(3).fill(-model.collisionRadius),
-                        max: Array(3).fill(model.collisionRadius),
-                    },
-                })),
-            ]
             this.controlledModel.updatePlayerFlight({
                 forward: Number(this.keys.has('KeyW')) - Number(this.keys.has('KeyS')),
                 strafe: Number(this.keys.has('KeyD')) - Number(this.keys.has('KeyA')),
                 lift: Number(this.keys.has('KeyE')) - Number(this.keys.has('KeyQ')),
                 boost: this.keys.has('ShiftLeft') || this.keys.has('ShiftRight'),
-            }, dt, obstacles, this.floorY);
+            }, dt, this.getFlightObstacles(), this.floorY);
             return;
         }
 

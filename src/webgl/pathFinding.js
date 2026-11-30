@@ -1,3 +1,6 @@
+import { firstModelHit } from './collision.js'
+import { getCollisionBounds } from './collisionGeometry.js'
+
 export class PathFinding {
     constructor(cellSize = 0.5, clearance = 0.05) {
         if (!Number.isFinite(cellSize) || cellSize <= 0) {
@@ -16,6 +19,14 @@ export class PathFinding {
             !Number.isFinite(goal[0]) || !Number.isFinite(goal[2])) {
             throw new TypeError('Pathfinding start and goal must have finite X and Z coordinates')
         }
+        const mover = typeof moverRadius === 'object' && moverRadius !== null ? moverRadius : null
+        if (mover) {
+            const moverBounds = getCollisionBounds(mover)
+            moverRadius = Math.max(
+                Math.abs(moverBounds.min[0]), Math.abs(moverBounds.max[0]),
+                Math.abs(moverBounds.min[2]), Math.abs(moverBounds.max[2])
+            )
+        }
         if (!Number.isFinite(moverRadius) || moverRadius < 0) {
             throw new RangeError('Pathfinding mover radius must not be negative')
         }
@@ -23,15 +34,16 @@ export class PathFinding {
         const halfCell = this.cellSize / 2
         const padding = Math.max(2, this.cellSize * 4)
         const bounds = obstacles.map((model) => {
-            if (!model.bbox || !model.bbox.min || !model.bbox.max) {
+            const bbox = mover ? getCollisionBounds(model) : model.bbox
+            if (!bbox || !bbox.min || !bbox.max) {
                 throw new TypeError('Pathfinding obstacles must have a bounding box')
             }
 
             const position = model.position || [0, 0, 0]
-            const minX = model.bbox.min[0] + position[0]
-            const maxX = model.bbox.max[0] + position[0]
-            const minZ = model.bbox.min[2] + position[2]
-            const maxZ = model.bbox.max[2] + position[2]
+            const minX = bbox.min[0] + position[0]
+            const maxX = bbox.max[0] + position[0]
+            const minZ = bbox.min[2] + position[2]
+            const maxZ = bbox.max[2] + position[2]
 
             if (![minX, maxX, minZ, maxZ].every(Number.isFinite) ||
                 minX > maxX || minZ > maxZ) {
@@ -53,12 +65,16 @@ export class PathFinding {
         }))
         const startPoint = [start[0], start[2]]
         const goalPoint = [goal[0], goal[2]]
-        const pointBlocked = (point) => bounds.some((obstacle) =>
+        const toWorld = (point) => [point[0], start[1], point[1]]
+        const geometryBlocked = (from, to) => firstModelHit(
+            mover, toWorld(from), toWorld(to), obstacles
+        ) !== null
+        const pointBlocked = mover ? (point) => geometryBlocked(point, point) : (point) => bounds.some((obstacle) =>
             point[0] >= obstacle.minX && point[0] <= obstacle.maxX &&
             point[1] >= obstacle.minZ && point[1] <= obstacle.maxZ
         )
         if (pointBlocked(startPoint) || pointBlocked(goalPoint)) return null
-        const segmentBlocked = (from, to) => bounds.some((obstacle) =>
+        const segmentBlocked = mover ? geometryBlocked : (from, to) => bounds.some((obstacle) =>
             this.segmentIntersectsObstacle(from, to, obstacle)
         )
         if (!segmentBlocked(startPoint, goalPoint)) return [goalPoint]
@@ -86,7 +102,9 @@ export class PathFinding {
         const goalIndex = goalZ * width + goalX
         const gridStartIndex = startZ * width + startX
         const startIndex = gridStartIndex === goalIndex ? cellCount : gridStartIndex
-        const isBlocked = (x, z) => gridBounds.some((obstacle) => {
+        const isBlocked = (x, z) => mover
+            ? pointBlocked([originX + x * this.cellSize, originZ + z * this.cellSize])
+            : gridBounds.some((obstacle) => {
             const worldX = originX + x * this.cellSize
             const worldZ = originZ + z * this.cellSize
             return worldX >= obstacle.minX && worldX <= obstacle.maxX &&
@@ -140,7 +158,7 @@ export class PathFinding {
                 path.reverse()
                 if (path.length === 0) path.push([goal[0], goal[2]])
                 path[path.length - 1] = [goal[0], goal[2]]
-                return this.smoothPath([start[0], start[2]], path, bounds)
+                return this.smoothPath([start[0], start[2]], path, bounds, segmentBlocked)
             }
 
             closed[current] = 1
@@ -154,7 +172,7 @@ export class PathFinding {
                 const next = nextZ * width + nextX
                 if (closed[next] || (next !== goalIndex && isBlocked(nextX, nextZ))) continue
                 const endpointStep = current === startIndex || next === goalIndex
-                if (endpointStep) {
+                if (endpointStep || mover) {
                     const from = current === startIndex
                         ? startPoint
                         : [originX + currentX * this.cellSize, originZ + currentZ * this.cellSize]
@@ -163,7 +181,7 @@ export class PathFinding {
                         : [originX + nextX * this.cellSize, originZ + nextZ * this.cellSize]
                     if (segmentBlocked(from, to)) continue
                 }
-                if (dx !== 0 && dz !== 0 &&
+                if (!mover && dx !== 0 && dz !== 0 &&
                     !endpointStep &&
                     (isBlocked(currentX + dx, currentZ) || isBlocked(currentX, currentZ + dz))) {
                     continue
@@ -181,7 +199,8 @@ export class PathFinding {
         return null
     }
 
-    smoothPath(start, path, obstacles) {
+    smoothPath(start, path, obstacles, segmentBlocked = (from, to) =>
+        obstacles.some((obstacle) => this.segmentIntersectsObstacle(from, to, obstacle))) {
         const points = [start, ...path]
         const smoothed = [start]
         let anchor = 0
@@ -189,18 +208,10 @@ export class PathFinding {
         while (anchor < points.length - 1) {
             let next = points.length - 1
             while (next > anchor + 1 &&
-                obstacles.some((obstacle) => this.segmentIntersectsObstacle(
-                    points[anchor],
-                    points[next],
-                    obstacle
-                ))) {
+                segmentBlocked(points[anchor], points[next])) {
                 next--
             }
-            if (obstacles.some((obstacle) => this.segmentIntersectsObstacle(
-                points[anchor],
-                points[next],
-                obstacle
-            ))) {
+            if (segmentBlocked(points[anchor], points[next])) {
                 return null
             }
             smoothed.push(points[next])
