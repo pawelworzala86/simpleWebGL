@@ -18,7 +18,7 @@ const { default: PathFinding } = await import('../src/webgl/pathFinding.js')
 const { default: updateMovements } = await import('../src/webgl/movement.js')
 const { createResourceShuttle } = await import('../src/webgl/resourceShuttle.js')
 const { default: BotAI } = await import('../src/webgl/botAI.js')
-const { default: Engine } = await import('../src/webgl/engine.js')
+const { default: Engine, createStartingLayout } = await import('../src/webgl/engine.js')
 const { default: Player } = await import('../src/webgl/player.js')
 const { trySpendResources } = await import('../src/webgl/resources.js')
 const { firstObstacleHit } = await import('../src/webgl/collision.js')
@@ -63,6 +63,40 @@ function isOutside(model, staticModel) {
     return x <= staticModel.bbox.min[0] - margin || x >= staticModel.bbox.max[0] + margin ||
         z <= staticModel.bbox.min[2] - margin || z >= staticModel.bbox.max[2] + margin
 }
+
+test('starting layouts keep bases apart and provide nearby, scattered resources', () => {
+    const distance = (a, b) => Math.hypot(a[0] - b[0], a[2] - b[2])
+    const layouts = []
+    for (let seed = 1; seed <= 100; seed++) {
+        let state = seed
+        const random = () => {
+            state = (Math.imul(state, 1664525) + 1013904223) >>> 0
+            return state / 2 ** 32
+        }
+        const layout = createStartingLayout([-128, -128, 128, 128], 3, random)
+        layouts.push(layout)
+        assert.equal(layout.bases.length, 3)
+        assert.equal(layout.resources.length, 19)
+        for (const [index, base] of layout.bases.entries()) {
+            assert.ok(Math.abs(base[0]) <= 110 && Math.abs(base[2]) <= 110)
+            for (const other of layout.bases.slice(index + 1)) {
+                assert.ok(distance(base, other) >= 80)
+            }
+            assert.ok(distance(base, layout.resources[index]) >= 9)
+            assert.ok(distance(base, layout.resources[index]) <= 11)
+        }
+        for (const [index, resource] of layout.resources.entries()) {
+            assert.ok(Math.abs(resource[0]) <= 120 && Math.abs(resource[2]) <= 120)
+            assert.ok(layout.bases.every((base) => distance(resource, base) >= 8))
+            assert.ok(layout.resources.slice(index + 1).every((other) =>
+                distance(resource, other) >= 8
+            ))
+        }
+    }
+    assert.notDeepEqual(layouts[0], layouts[1])
+    assert.throws(() => createStartingLayout([-128, -128, 128, 128], 2, () => 0.5),
+        /Cannot find a valid starting position/)
+})
 
 test('replans an existing route when a building or resource appears', () => {
     for (const type of [BuildingModel, ResourceModel]) {
@@ -584,6 +618,28 @@ test('bot mining routes include its own endpoints and other buildings', () => {
             start = point
         }
     }
+})
+
+test('a bot mines the nearest neutral resource and can produce miners', () => {
+    const ship = mover([-3, 0, 0])
+    Object.setPrototypeOf(ship, ShipModel.prototype)
+    ship.group = 'bot'
+    const center = obstacle(CenterModel, [0, 0, 0])
+    center.group = 'bot'
+    const near = obstacle(ResourceModel, [8, 0, 0], 0.3)
+    const far = obstacle(ResourceModel, [20, 0, 0], 0.3)
+    for (const resource of [near, far]) {
+        resource.stations = Array.from({ length: 8 }, (_, index) => ({
+            index, direction: [Math.cos(index * Math.PI / 4), Math.sin(index * Math.PI / 4)],
+            owner: null,
+        }))
+    }
+    const bot = new BotAI('bot', [center, ship], 'player')
+    const models = [ship, center, far, near]
+    bot.dispatchMiningShips(0, models, new PathFinding())
+    assert.equal(ship.resourceModel, near)
+    assert.ok(ship.shuttlePaths)
+    assert.equal(bot.getNextProductionType(models), 'ship')
 })
 
 test('unit production costs are paid atomically from the owner storage', () => {

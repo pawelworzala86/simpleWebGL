@@ -31,6 +31,74 @@ import SpaceBackground from './spaceBackground.js'
 
 const { mat4 } = glMatrix
 
+export function createStartingLayout(bounds, playerCount, random = Math.random) {
+    const [minX, minZ, maxX, maxZ] = bounds
+    const baseMargin = 18
+    const baseSeparation = 80
+    const resourceSeparation = 8
+    const bases = []
+    const resources = []
+
+    function findPosition(createCandidate, isValid) {
+        for (let attempt = 0; attempt < 1000; attempt++) {
+            const position = createCandidate()
+            if (isValid(position)) return position
+        }
+        throw new Error('Cannot find a valid starting position on the map.')
+    }
+
+    const distance = (first, second) =>
+        Math.hypot(first[0] - second[0], first[2] - second[2])
+    const randomPosition = (margin) => [
+        minX + margin + random() * (maxX - minX - 2 * margin),
+        0,
+        minZ + margin + random() * (maxZ - minZ - 2 * margin),
+    ]
+
+    if (!Number.isInteger(playerCount) || playerCount < 1 ||
+        !bounds.every(Number.isFinite) ||
+        maxX - minX <= 2 * baseMargin || maxZ - minZ <= 2 * baseMargin) {
+        throw new RangeError('Invalid map bounds or player count for starting positions.')
+    }
+
+    for (let index = 0; index < playerCount; index++) {
+        bases.push(findPosition(
+            () => randomPosition(baseMargin),
+            (position) => bases.every((base) =>
+                distance(position, base) >= baseSeparation
+            )
+        ))
+    }
+
+    const validResource = (position) =>
+        position[0] >= minX + resourceSeparation &&
+        position[0] <= maxX - resourceSeparation &&
+        position[2] >= minZ + resourceSeparation &&
+        position[2] <= maxZ - resourceSeparation &&
+        bases.every((base) => distance(position, base) >= resourceSeparation) &&
+        resources.every((resource) => distance(position, resource) >= resourceSeparation)
+
+    for (const base of bases) {
+        resources.push(findPosition(() => {
+            const angle = random() * Math.PI * 2
+            const radius = 9 + random() * 2
+            return [
+                base[0] + Math.cos(angle) * radius,
+                0,
+                base[2] + Math.sin(angle) * radius,
+            ]
+        }, validResource))
+    }
+    for (let index = 0; index < 16; index++) {
+        resources.push(findPosition(
+            () => randomPosition(resourceSeparation),
+            validResource
+        ))
+    }
+
+    return { bases, resources }
+}
+
 class Engine {
     constructor() {
         this.activeBuilding = null
@@ -336,7 +404,7 @@ class Engine {
             throw new Error(`Cannot find a free spawn position for group "${group}".`)
         }
 
-        async function buildUnit(type, group, selectable = false) {
+        async function buildUnit(type, group, selectable = false, chargeResources = true) {
             const definition = unitTypes[type]
             if (!definition) throw new RangeError(`Unknown unit type "${type}".`)
 
@@ -353,6 +421,7 @@ class Engine {
                 group,
                 material,
                 selectable,
+                chargeResources,
             })
         }
 
@@ -362,85 +431,25 @@ class Engine {
             return buildUnit(type, player.name, true)
         }
 
-        const centerModel = await this.addModel(CenterModel, {
-            group: player.name,
-            material: playerMaterial,
-            constant: true,
-        })
-
         const ground = await this.addModel(Geometry.createGround(gl, 128, 10))
-
-        const shipModel = await this.addModel(ShipModel, {
-            position: [5, 0, 5],
-            displayName: 'KOPARKA-01',
-            displayRole: 'STATEK WYDOBYWCZY',
-            displayClass: 'WYDOBYWCZA',
-            group: player.name,
-            material: playerMaterial,
-            selectable: true,
-            chargeResources: false,
-        })
-
-        const shipModel2 = await this.addModel(ShipModel, {
-            position: [4, 0, 4],
-            displayName: 'TRANSPORT-02',
-            displayRole: 'STATEK TRANSPORTOWY',
-            displayClass: 'TRANSPORTOWA',
-            group: player.name,
-            material: playerMaterial,
-            selectable: true,
-            chargeResources: false,
-        })
-
-        await this.addModel(ResourceModel, {
-            position: [4, 0, -2],
-            group: player.name,
-            constant: true,
-        })
-
-        await this.addModel(ResourceModel, {
-            position: [-8, 0, -6],
-            group: bot.name,
-            constant: true,
-        })
-
-        const battleModel = await this.addModel(BattleModel, {
-            position: [-4, 0, -2],
-            displayName: 'BATTLE-01',
-            displayRole: 'STATEK BATTLE',
-            displayClass: 'BATTLE',
-            group: player.name,
-            material: playerMaterial,
-            selectable: true,
-            chargeResources: false,
-        })
-
-        const botCenterModel = await this.addModel(CenterModel, {
-            position: [-16, 0, -10],
-            group: bot.name,
-            material: botMaterial,
-            constant: true,
-        })
-
-        await this.addModel(BattleModel, {
-            position: [-12, 0, -8],
-            displayName: 'BATTLE-BOT-01',
-            displayRole: 'STATEK BATTLE',
-            displayClass: 'BATTLE',
-            group: bot.name,
-            material: botMaterial,
-            chargeResources: false,
-        })
-
-        await this.addModel(ShipModel, {
-            position: [-14, 0, -8],
-            displayName: 'KOPARKA-BOT-01',
-            displayRole: 'STATEK WYDOBYWCZY',
-            displayClass: 'WYDOBYWCZA',
-            group: bot.name,
-            material: botMaterial,
-            chargeResources: false,
-        })
+        const bounds = [ground.bbox.min[0], ground.bbox.min[2],
+            ground.bbox.max[0], ground.bbox.max[2]]
+        const layout = createStartingLayout(bounds, this.players.length)
+        let centerModel = null
+        for (const [index, owner] of this.players.entries()) {
+            const isPlayer = owner === player
+            const center = await this.addModel(CenterModel, {
+                position: layout.bases[index],
+                group: owner.name,
+                material: isPlayer ? playerMaterial : botMaterial,
+                constant: true,
+            })
+            if (isPlayer) centerModel = center
+            await buildUnit('ship', owner.name, isPlayer, false)
+        }
+        for (const position of layout.resources) {
+            await this.addModel(ResourceModel, { position, constant: true })
+        }
 
         //const modelGLTF = await ModelGLTF.create(gl, 'box')
         //modelGLTF.position = [-2, 0, -5]
@@ -454,9 +463,11 @@ class Engine {
 
         const pathFinding = new PathFinding()
         const renderBuffer = new RenderBuffer(gl, canvas.width, canvas.height)
-        const bounds = [ground.bbox.min[0], ground.bbox.min[2],
-            ground.bbox.max[0], ground.bbox.max[2]]
-        const camera = new Camera([0, 10, 10], [0, 0, 0], 'RTS')
+        const camera = new Camera(
+            [centerModel.position[0], 10, centerModel.position[2] + 10],
+            centerModel.position,
+            'RTS'
+        )
         camera.modes = ['RTS']//['RTS', 'FPS', 'TPP']
         const fog = new FogOfWar(bounds, player.name)
         const fogTexture = gl.createTexture()

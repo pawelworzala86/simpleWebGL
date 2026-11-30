@@ -4,6 +4,11 @@ npm run server\
 \
 http://loclahost:3000
 
+Na początku gry gracz i bot otrzymują centrum oraz jeden statek wydobywczy
+w losowych, znacznie oddalonych od siebie miejscach. Złoża są neutralne i
+losowo rozmieszczone na mapie, z jednym w pobliżu każdej bazy. Kamera
+rozpoczyna widok nad centrum gracza.
+
 Ruch jednostek RTS uwzględnia budynki, zasoby oraz inne jednostki. Statki
 płynnie przyspieszają, hamują i zmieniają kierunek. Zablokowana trasa jest
 wyznaczana ponownie, także gdy przejście blokują inne jednostki; niedostępny

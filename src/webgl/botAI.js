@@ -109,6 +109,19 @@ export class BotAI extends Player {
         }
     }
 
+    getNearestResource(worldModels, center) {
+        if (!center) return null
+        return worldModels
+            .filter((model) => model instanceof ResourceModel &&
+                (typeof model.group !== 'string' || model.group === this.group))
+            .sort((first, second) =>
+                Math.hypot(first.position[0] - center.position[0],
+                    first.position[2] - center.position[2]) -
+                Math.hypot(second.position[0] - center.position[0],
+                    second.position[2] - center.position[2])
+            )[0] || null
+    }
+
     dispatchMiningShips(time, worldModels, pathFinding) {
         const miners = this.ships.filter((ship) =>
             ship.constructor.gather === true &&
@@ -120,12 +133,10 @@ export class BotAI extends Player {
             throw new TypeError('BotAI requires pathfinding to dispatch mining ships.')
         }
 
-        const resource = worldModels.find((model) =>
-            model instanceof ResourceModel && model.group === this.group
-        )
         const center = worldModels.find((model) =>
             model instanceof CenterModel && model.group === this.group
         )
+        const resource = this.getNearestResource(worldModels, center)
         if (!resource || !center) {
             if (!this.miningSetupWarning) {
                 console.warn(`Bot "${this.group}" cannot mine without its resource and center models.`)
@@ -234,13 +245,11 @@ export class BotAI extends Player {
         const enemyBattles = [...this.knownEnemyLocations.keys()].filter((model) =>
             model instanceof BattleModel && worldModels.includes(model) && model.health > 0
         )
-        const resource = worldModels.find((model) =>
-            model instanceof ResourceModel && model.group === this.group
-        )
         const center = worldModels.find((model) =>
             model instanceof CenterModel && model.group === this.group
         )
         if (!center) return null
+        const resource = this.getNearestResource(worldModels, center)
         const desiredMiners = resource
             ? Math.min(resource.stations.length, battles.length >= 3 ? 3 : 2)
             : 0
