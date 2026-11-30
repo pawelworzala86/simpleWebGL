@@ -23,6 +23,7 @@ import Scope from './../red/factories/scope.js'
 import Model from './model/model.js'
 import { getObstacleBounds, getStaticObstacles } from './collision.js'
 import { refundResources, trySpendResources } from './resources.js'
+import { createProjectile, updateProjectiles } from './projectiles.js'
 
 const { mat4 } = glMatrix
 
@@ -537,6 +538,7 @@ class Engine {
             const intersectIndex = intersect.models.indexOf(model)
             if (intersectIndex !== -1) intersect.models.splice(intersectIndex, 1)
             selection.removeModel(model)
+            weaponCooldowns.delete(model)
 
             for (const other of engine.models) {
                 if (other.attackTarget === model ||
@@ -550,16 +552,9 @@ class Engine {
         function spawnProjectile(shooter, target) {
             if (projectiles.length >= 128) return false
 
-            const muzzleDistance = shooter.collisionRadius + 0.06
-            projectiles.push({
-                source: shooter,
-                target,
-                position: [
-                    shooter.position[0] + Math.sin(shooter.rotationY) * muzzleDistance,
-                    shooter.position[1] + 0.12,
-                    shooter.position[2] + Math.cos(shooter.rotationY) * muzzleDistance,
-                ],
-            })
+            const projectile = createProjectile(shooter, target)
+            if (!projectile) return false
+            projectiles.push(projectile)
             return true
         }
 
@@ -571,6 +566,9 @@ class Engine {
             lastTime = time
             frame = (frame + 1) % 4096
 
+            const previousPositions = new Map(engine.models
+                .filter((model) => model instanceof MovableModel || model instanceof BuildingModel)
+                .map((model) => [model, [...model.position]]))
             controls.processInput(deltaTime)
             updateMovements(engine.models, deltaTime, centerModel, rootStats, botAIsByGroup, pathFinding)
             camera.updateFollow(deltaTime)
@@ -588,6 +586,11 @@ class Engine {
             for (const model of engine.models) {
                 model.render(uniforms)
             }
+
+            updateProjectiles(projectiles, engine.models, previousPositions, deltaTime, (projectile, target) => {
+                botAIsByGroup.get(target.group)?.onShipHit(projectile.source, time)
+                if (target.takeDamage(projectile.damage)) removeModel(target)
+            })
 
             for (const model of engine.models) {
                 const target = model.attackTarget
@@ -608,48 +611,7 @@ class Engine {
                 }
                 if (time < weapon.nextShot) continue
 
-                weapon.nextShot = time + 500
-                spawnProjectile(model, target)
-            }
-
-            for (let index = projectiles.length - 1; index >= 0; index--) {
-                const projectile = projectiles[index]
-                const target = projectile.target
-                if (!engine.models.includes(target)) {
-                    projectiles.splice(index, 1)
-                    continue
-                }
-
-                const targetHeight = target.bbox
-                    ? (target.bbox.min[1] + target.bbox.max[1]) / 2
-                    : 0.12
-                const targetX = target.position[0]
-                const targetY = target.position[1] + targetHeight
-                const targetZ = target.position[2]
-                const directionX = targetX - projectile.position[0]
-                const directionY = targetY - projectile.position[1]
-                const directionZ = targetZ - projectile.position[2]
-                const distance = Math.hypot(directionX, directionY, directionZ)
-                const step = 12 * deltaTime
-
-                const targetRadius = Number.isFinite(target.collisionRadius)
-                    ? target.collisionRadius
-                    : 0
-                if (distance <= step + Math.max(0.06, targetRadius * 0.2)) {
-                    if (target.group !== player.name) {
-                        botAIsByGroup.get(target.group)?.onShipHit(projectile.source, time)
-                    }
-                    if (target.takeDamage(25)) removeModel(target)
-                    projectiles.splice(index, 1)
-                    continue
-                }
-
-                projectile.position[0] += directionX / distance * step
-                projectile.position[1] += directionY / distance * step
-                projectile.position[2] += directionZ / distance * step
-                const projectileMatrix = mat4.create()
-                mat4.fromTranslation(projectileMatrix, projectile.position)
-                projectileMesh.render(uniforms, projectileMatrix)
+                if (spawnProjectile(model, target)) weapon.nextShot = time + 500
             }
 
             for (const botAI of engine.botAIs) {
@@ -657,10 +619,17 @@ class Engine {
                     time,
                     engine.models,
                     pathFinding,
-                    (type, group) => buildUnit(type, group)
+                    (type, group) => buildUnit(type, group),
+                    [[ground.bbox.min[0], ground.bbox.max[0]], [ground.bbox.min[2], ground.bbox.max[2]]]
                 )) {
                     spawnProjectile(shot.shooter, shot.target)
                 }
+            }
+
+            for (const projectile of projectiles) {
+                const projectileMatrix = mat4.create()
+                mat4.fromTranslation(projectileMatrix, projectile.position)
+                projectileMesh.render(uniforms, projectileMatrix)
             }
 
             setScene(null)

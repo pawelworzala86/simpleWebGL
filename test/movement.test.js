@@ -22,6 +22,7 @@ const { default: Player } = await import('../src/webgl/player.js')
 const { trySpendResources } = await import('../src/webgl/resources.js')
 const { firstObstacleHit } = await import('../src/webgl/collision.js')
 const { default: installCommands } = await import('../src/webgl/commands.js')
+const { createProjectile, updateProjectiles } = await import('../src/webgl/projectiles.js')
 
 function mover(position, radius = 0.3) {
     const model = Object.create(MovableModel.prototype)
@@ -656,7 +657,7 @@ test('bot scouts hostile ships and sends battle ships toward their last known lo
     assert.deepEqual(bot.knownEnemyLocations.get(enemy).position, [-6, 0, 0])
 })
 
-test('bot adds a limited mining ship before matching the hostile battle fleet', async () => {
+test('bot balances mining and battle production using observed threats', async () => {
     const miner = mover([-5, 0, 5])
     Object.setPrototypeOf(miner, ShipModel.prototype)
     miner.group = 'bot'
@@ -675,9 +676,11 @@ test('bot adds a limited mining ship before matching the hostile battle fleet', 
     })
     const resource = obstacle(ResourceModel, [0, 0, 0])
     resource.group = 'bot'
+    resource.stations = Array.from({ length: 8 }, () => ({}))
     const center = obstacle(CenterModel, [10, 0, 0])
     center.group = 'bot'
     const bot = new BotAI('bot', [miner, botBattle], 'player')
+    Object.assign(bot.resources.storage, { steel: 100, hydrogen: 30 })
     const worldModels = [miner, botBattle, resource, center, ...enemyBattles]
 
     assert.equal(bot.getNextProductionType(worldModels), 'ship')
@@ -697,5 +700,252 @@ test('bot adds a limited mining ship before matching the hostile battle fleet', 
     secondBotBattle.group = 'bot'
     bot.addEntity(secondBotBattle)
     worldModels.push(secondBotBattle)
-    assert.equal(bot.getNextProductionType(worldModels), null)
+    assert.equal(bot.getNextProductionType(worldModels), 'battle')
+
+    bot.recordEnemySightings(1000, worldModels)
+    bot.knownEnemyLocations.set(enemyBattles[0], {
+        target: enemyBattles[0], position: [...enemyBattles[0].position], lastSeen: 1000,
+    })
+    bot.knownEnemyLocations.set(enemyBattles[1], {
+        target: enemyBattles[1], position: [...enemyBattles[1].position], lastSeen: 1000,
+    })
+    assert.equal(bot.getNextProductionType(worldModels), 'battle')
+    const thirdBotBattle = mover([-9, 0, 5])
+    Object.setPrototypeOf(thirdBotBattle, BattleModel.prototype)
+    thirdBotBattle.group = 'bot'
+    bot.addEntity(thirdBotBattle)
+    worldModels.push(thirdBotBattle)
+    assert.equal(bot.getNextProductionType(worldModels), 'ship')
+
+    Object.assign(bot.resources.storage, { steel: 0, hydrogen: 0 })
+    let built = false
+    bot.updateProduction(4000, worldModels, () => { built = true })
+    assert.equal(built, false)
+    assert.equal(bot.productionPromise, null)
+})
+
+test('strong bots patrol the map without knowing hidden enemy positions', () => {
+    const center = obstacle(CenterModel, [-5, 0, -5], 0.5)
+    center.group = 'bot'
+    const battles = [[-4, 0, -4], [-6, 0, -4], [-4, 0, -6]].map((position) => {
+        const ship = mover(position)
+        Object.setPrototypeOf(ship, BattleModel.prototype)
+        ship.group = 'bot'
+        return ship
+    })
+    const enemy = mover([6, 0, 6])
+    enemy.group = 'player'
+    enemy.health = 100
+    const bot = new BotAI('bot', [center, ...battles], 'player')
+    const models = [center, ...battles, enemy]
+    const pathFinding = new PathFinding()
+    const bounds = [[-10, 10], [-10, 10]]
+    bot.update(0, models, pathFinding, null, bounds)
+    assert.equal(bot.knownEnemyLocations.size, 0)
+    assert.ok(battles.every((ship) => ship.path.length > 0))
+    assert.ok(battles.every((ship) => {
+        const destination = ship.path.at(-1)
+        return destination[0] !== enemy.position[0] || destination[2] !== enemy.position[2]
+    }))
+    for (let frame = 1; frame <= 1600 && !bot.knownEnemyLocations.has(enemy); frame++) {
+        update(models, 0.05, pathFinding)
+        bot.update(frame * 50, models, pathFinding, null, bounds)
+    }
+    assert.ok(bot.knownEnemyLocations.has(enemy), JSON.stringify(battles.map((ship) => ({
+        position: ship.position,
+        path: ship.path,
+        index: bot.patrolIndexByShip.get(ship),
+    }))))
+})
+
+test('weak bots do not start a search and abandoned sightings are forgotten', () => {
+    const center = obstacle(CenterModel, [-5, 0, -5], 0.5)
+    center.group = 'bot'
+    const battle = mover([0, 0, 0])
+    Object.setPrototypeOf(battle, BattleModel.prototype)
+    battle.group = 'bot'
+    const enemy = mover([2, 0, 0])
+    enemy.group = 'player'
+    enemy.health = 100
+    const bot = new BotAI('bot', [center, battle], 'player')
+    const models = [center, battle, enemy]
+    bot.update(0, models, new PathFinding(), null, [[-10, 10], [-10, 10]])
+    assert.ok(bot.knownEnemyLocations.has(enemy))
+    enemy.position = [9, 0, 9]
+    battle.position = [2, 0, 0]
+    bot.update(1000, models, new PathFinding(), null, [[-10, 10], [-10, 10]])
+    assert.equal(bot.knownEnemyLocations.size, 0)
+    assert.equal(battle.path.length, 0)
+})
+
+test('production ignores unseen fleets and adapts to observed threats and mining capacity', () => {
+    const center = obstacle(CenterModel, [0, 0, 0])
+    center.group = 'bot'
+    const resource = obstacle(ResourceModel, [4, 0, 0])
+    resource.group = 'bot'
+    resource.stations = [{}, {}, {}]
+    const miners = Array.from({ length: 3 }, (_, index) => {
+        const ship = mover([index, 0, -4])
+        Object.setPrototypeOf(ship, ShipModel.prototype)
+        ship.group = 'bot'
+        return ship
+    })
+    const battles = Array.from({ length: 3 }, (_, index) => {
+        const ship = mover([index, 0, -8])
+        Object.setPrototypeOf(ship, BattleModel.prototype)
+        ship.group = 'bot'
+        return ship
+    })
+    const enemies = Array.from({ length: 5 }, (_, index) => {
+        const ship = mover([30 + index, 0, 30])
+        Object.setPrototypeOf(ship, BattleModel.prototype)
+        ship.group = 'player'
+        ship.health = 100
+        return ship
+    })
+    const bot = new BotAI('bot', [center, ...miners, ...battles], 'player')
+    const models = [center, resource, ...miners, ...battles, ...enemies]
+    assert.equal(bot.getNextProductionType(models), null)
+    for (const enemy of enemies) {
+        bot.knownEnemyLocations.set(enemy, {
+            target: enemy, position: [...enemy.position], lastSeen: 0,
+        })
+    }
+    assert.equal(bot.getNextProductionType(models), 'battle')
+    models.splice(models.indexOf(miners[0]), 1)
+    models.splice(models.indexOf(miners[1]), 1)
+    models.splice(models.indexOf(miners[2]), 1)
+    assert.equal(bot.getNextProductionType(models), 'ship')
+    resource.stations = []
+    assert.equal(bot.getNextProductionType(models), 'battle')
+    models.splice(models.indexOf(center), 1)
+    assert.equal(bot.getNextProductionType(models), null)
+})
+
+test('a bot reinvests mined resources into additional miners and battle ships', async () => {
+    const resource = obstacle(ResourceModel, [0, 0, 0])
+    resource.group = 'bot'
+    resource.stations = Array.from({ length: 8 }, (_, index) => ({
+        index, direction: [Math.cos(index * Math.PI / 4), Math.sin(index * Math.PI / 4)], owner: null,
+    }))
+    resource.gather = async () => ({ steel: 5, hydrogen: 2 })
+    const center = obstacle(CenterModel, [8, 0, 0])
+    center.group = 'bot'
+    const miner = mover([4, 0, 4])
+    Object.setPrototypeOf(miner, ShipModel.prototype)
+    miner.group = 'bot'
+    const bot = new BotAI('bot', [center, miner], 'player')
+    const models = [center, resource, miner]
+    const bots = new Map([['bot', bot]])
+    const pathFinding = new PathFinding()
+    const build = (type) => {
+        const ModelType = type === 'ship' ? ShipModel : BattleModel
+        assert.ok(trySpendResources(bot.resources.storage, ModelType.buildCost))
+        const ship = mover([10 + bot.ships.length, 0, 4])
+        Object.setPrototypeOf(ship, ModelType.prototype)
+        ship.group = 'bot'
+        models.push(ship)
+        bot.addEntity(ship)
+        return ship
+    }
+
+    for (let frame = 0; frame < 3000; frame++) {
+        bot.update(frame * 50, models, pathFinding, build)
+        updateMovements(models, 0.05, { group: 'player' }, {}, bots, pathFinding)
+        await Promise.resolve()
+        if (bot.ships.filter((ship) => ship instanceof ShipModel).length >= 2 &&
+            bot.ships.some((ship) => ship instanceof BattleModel)) break
+    }
+    assert.ok(bot.ships.filter((ship) => ship instanceof ShipModel).length >= 2)
+    assert.ok(bot.ships.some((ship) => ship instanceof BattleModel))
+    assert.ok(bot.ships.some((ship) => ship instanceof ShipModel && ship.shuttlePaths))
+})
+
+test('projectiles damage the first enemy hit, not the intended target or allies', () => {
+    const shooter = mover([0, 0, 0])
+    shooter.group = 'player'
+    const ally = mover([1, 0, 0])
+    ally.group = 'player'
+    ally.health = 100
+    const blocker = mover([2, 0, 0])
+    blocker.group = 'bot'
+    blocker.health = 100
+    blocker.damageable = true
+    const target = mover([4, 0, 0])
+    target.group = 'bot'
+    target.health = 100
+    const projectile = createProjectile(shooter, target)
+    const projectiles = [projectile]
+    const models = [shooter, ally, target, blocker]
+    updateProjectiles(projectiles, models, new Map(), 1, (shot, hit) => {
+        assert.equal(shot, projectile)
+        hit.takeDamage(shot.damage)
+    })
+    assert.equal(projectiles.length, 0)
+    assert.equal(ally.health, 100)
+    assert.equal(blocker.health, 75)
+    assert.equal(target.health, 100)
+})
+
+test('a fast ship can dodge a shot and shots do not home on their target', () => {
+    const shooter = mover([0, 0, 0])
+    shooter.group = 'player'
+    const target = mover([4, 0, 0])
+    target.group = 'bot'
+    target.health = 100
+    const projectiles = [createProjectile(shooter, target)]
+    const previous = new Map([[target, [...target.position]]])
+    target.position = [4, 0, 4]
+    updateProjectiles(projectiles, [shooter, target], previous, 0.5, () => {
+        assert.fail('A ship that leaves the trajectory should not be hit')
+    })
+    assert.equal(target.health, 100)
+    assert.equal(projectiles.length, 1)
+    assert.equal(projectiles[0].position[2], 0)
+    updateProjectiles(projectiles, [shooter], new Map(), 4, () => assert.fail('No target remains'))
+    assert.equal(projectiles.length, 0)
+})
+
+test('shots remain active after their shooter or original target is removed', () => {
+    const shooter = mover([0, 0, 0])
+    shooter.group = 'player'
+    const target = mover([6, 0, 0])
+    target.group = 'bot'
+    const other = mover([4, 0, 0])
+    other.group = 'bot'
+    other.health = 100
+    const projectiles = [createProjectile(shooter, target)]
+    let hit
+    updateProjectiles(projectiles, [other], new Map(), 1, (_, model) => {
+        hit = model
+    })
+    assert.equal(hit, other)
+    assert.equal(projectiles.length, 0)
+})
+
+test('projectiles detect fast crossing ships and collisions with building bounds', () => {
+    const shooter = mover([0, 0, 0])
+    shooter.group = 'player'
+    const target = mover([6, 0, 0])
+    target.group = 'bot'
+    target.health = 100
+    const crossing = mover([3, 0, 2])
+    crossing.group = 'bot'
+    crossing.health = 100
+    const previous = new Map([[crossing, [3, 0, -2]]])
+    const projectiles = [createProjectile(shooter, target)]
+    let hit
+    updateProjectiles(projectiles, [shooter, target, crossing], previous, 0.5, (_, model) => {
+        hit = model
+    })
+    assert.equal(hit, crossing)
+
+    const building = obstacle(BuildingModel, [3, 0, 0], 0.5)
+    building.group = 'bot'
+    building.health = 100
+    projectiles.push(createProjectile(shooter, target))
+    updateProjectiles(projectiles, [shooter, building, target], new Map(), 0.5, (_, model) => {
+        hit = model
+    })
+    assert.equal(hit, building)
 })
