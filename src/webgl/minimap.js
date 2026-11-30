@@ -7,17 +7,18 @@ import ResourceModel from './model/game/resourceModel.js'
 const { mat4 } = glMatrix
 
 export default class Minimap {
-    static async create(gl, canvas, bounds, playerGroup) {
-        const map = new Minimap(gl, canvas, bounds, playerGroup)
+    static async create(gl, canvas, bounds, playerGroup, camera) {
+        const map = new Minimap(gl, canvas, bounds, playerGroup, camera)
         map.shader = await Shader.create(gl, 'minimap')
         return map
     }
 
-    constructor(gl, canvas, bounds, playerGroup) {
+    constructor(gl, canvas, bounds, playerGroup, camera) {
         this.gl = gl
         this.canvas = canvas
         this.bounds = bounds
         this.playerGroup = playerGroup
+        this.camera = camera
         this.buffer = new RenderBuffer(gl, 256, 256)
         this.markerBuffer = gl.createBuffer()
         this.markerVao = gl.createVertexArray()
@@ -45,6 +46,9 @@ export default class Minimap {
                 const y = canvas.height - (event.clientY - rect.top) * canvas.height / rect.height
                 const { left, bottom, size } = this.getViewport()
                 if (x >= left && x < left + size && y >= bottom && y < bottom + size) {
+                    if (type === 'click' && event.button === 0) {
+                        this.moveCameraTo(x, y)
+                    }
                     event.preventDefault()
                     event.stopImmediatePropagation()
                 }
@@ -56,6 +60,32 @@ export default class Minimap {
         const size = Math.floor(Math.min(200, this.canvas.width * 0.24, this.canvas.height * 0.3))
         const top = Math.min(110, Math.max(0, this.canvas.height - size))
         return { left: this.canvas.width - size - 8, bottom: this.canvas.height - top - size, size }
+    }
+
+    getWorldPosition(x, y) {
+        const { left, bottom, size } = this.getViewport()
+        if (size <= 4 || x < left || x >= left + size ||
+            y < bottom || y >= bottom + size) return null
+
+        const mapSize = size - 4
+        const mapX = Math.max(0, Math.min(1, (x - left - 2) / mapSize))
+        const mapZ = 1 - Math.max(0, Math.min(1, (y - bottom - 2) / mapSize))
+        const [minX, minZ, maxX, maxZ] = this.bounds
+        return [
+            minX + mapX * (maxX - minX),
+            minZ + mapZ * (maxZ - minZ),
+        ]
+    }
+
+    moveCameraTo(x, y) {
+        const position = this.getWorldPosition(x, y)
+        if (!position) return false
+
+        if (this.camera.mode !== 'RTS') this.camera.mode = 'RTS'
+        this.camera.target[0] = position[0]
+        this.camera.target[2] = position[1]
+        this.camera.updatePositionFromTarget()
+        return true
     }
 
     drawMarkers(models, fog) {

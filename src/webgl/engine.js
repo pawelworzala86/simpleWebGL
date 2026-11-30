@@ -456,6 +456,8 @@ class Engine {
         const renderBuffer = new RenderBuffer(gl, canvas.width, canvas.height)
         const bounds = [ground.bbox.min[0], ground.bbox.min[2],
             ground.bbox.max[0], ground.bbox.max[2]]
+        const camera = new Camera([0, 10, 10], [0, 0, 0], 'RTS')
+        camera.modes = ['RTS']//['RTS', 'FPS', 'TPP']
         const fog = new FogOfWar(bounds, player.name)
         const fogTexture = gl.createTexture()
         gl.activeTexture(gl.TEXTURE0)
@@ -467,14 +469,12 @@ class Engine {
         gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1)
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, fog.size, fog.size, 0,
             gl.RED, gl.UNSIGNED_BYTE, fog.pixels)
-        const minimap = await Minimap.create(gl, canvas, bounds, player.name)
+        const minimap = await Minimap.create(gl, canvas, bounds, player.name, camera)
         fog.update(this.models)
 
         const projection = mat4.create()
         mat4.perspectiveNO(projection, 45, canvas.width / canvas.height, 1, 100)
 
-        const camera = new Camera([0, 10, 10], [0, 0, 0], 'RTS')
-        camera.modes = ['RTS']//['RTS', 'FPS', 'TPP']
         const botAIsByGroup = this.botAIsByGroup
 
         function setScene(targetBuffer) {
