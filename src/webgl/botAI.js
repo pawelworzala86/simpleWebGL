@@ -22,6 +22,8 @@ export class BotAI extends Player {
         this.retaliationUntil = 0
         this.nextShotByShip = new Map()
         this.targetByShip = new Map()
+        this.knownEnemyLocations = new Map()
+        this.attackOrdersByShip = new Map()
         this.nextMiningAttemptByShip = new Map()
         this.miningSetupWarning = false
         this.productionPromise = null
@@ -46,10 +48,44 @@ export class BotAI extends Player {
         this.buildings = this.buildings.filter((building) => building !== entity)
         this.nextShotByShip.delete(entity)
         this.targetByShip.delete(entity)
+        this.knownEnemyLocations.delete(entity)
+        this.attackOrdersByShip.delete(entity)
         this.nextMiningAttemptByShip.delete(entity)
         if (this.retaliationTarget === entity) {
             this.retaliationTarget = null
             this.retaliationUntil = 0
+        }
+    }
+
+    recordEnemySightings(time, worldModels) {
+        const activeShips = this.ships.filter((ship) => worldModels.includes(ship))
+        const enemyShips = worldModels.filter((model) =>
+            model instanceof MovableModel &&
+            typeof model.group === 'string' &&
+            model.group !== this.group &&
+            model.health > 0
+        )
+
+        for (const enemy of enemyShips) {
+            const isVisible = activeShips.some((ship) =>
+                Math.hypot(
+                    ship.position[0] - enemy.position[0],
+                    ship.position[2] - enemy.position[2]
+                ) <= 3
+            )
+            if (isVisible) {
+                this.knownEnemyLocations.set(enemy, {
+                    target: enemy,
+                    position: [...enemy.position],
+                    lastSeen: time,
+                })
+            }
+        }
+
+        for (const [enemy, sighting] of this.knownEnemyLocations) {
+            if (time - sighting.lastSeen > 30000 || enemy.health <= 0) {
+                this.knownEnemyLocations.delete(enemy)
+            }
         }
     }
 
@@ -160,19 +196,24 @@ export class BotAI extends Player {
     }
 
     onShipHit(attacker, time) {
-        if (!(attacker instanceof MovableModel) ||
-            attacker.group !== this.playerGroup) return
+        if (!(attacker instanceof MovableModel) || attacker.group === this.group) return
 
         this.retaliationTarget = attacker
         this.retaliationUntil = time + 6000
+        this.knownEnemyLocations.set(attacker, {
+            target: attacker,
+            position: [...attacker.position],
+            lastSeen: time,
+        })
     }
 
     getNextProductionType(worldModels) {
         const activeShips = this.ships.filter((ship) => worldModels.includes(ship))
         const miners = activeShips.filter((ship) => ship.constructor.gather === true)
         const battles = activeShips.filter((ship) => ship instanceof BattleModel)
-        const playerBattles = worldModels.filter((model) =>
-            model.group === this.playerGroup &&
+        const enemyBattles = worldModels.filter((model) =>
+            typeof model.group === 'string' &&
+            model.group !== this.group &&
             model instanceof BattleModel &&
             model.health > 0
         )
@@ -184,12 +225,14 @@ export class BotAI extends Player {
         const resources = this.resources.storage
         const lowResources = resources.steel < 100 || resources.hydrogen < 25
         const desiredMiners = hasMiningSite && lowResources ? 2 : 1
+        const hasEnemyContact = this.knownEnemyLocations.size > 0 ||
+            this.retaliationTarget !== null
         const desiredBattles = Math.min(
             4,
-            Math.max(1, playerBattles.length + (this.retaliationTarget ? 1 : 0))
+            Math.max(1, enemyBattles.length + (hasEnemyContact ? 1 : 0))
         )
 
-        if (this.retaliationTarget && battles.length < desiredBattles) {
+        if (hasEnemyContact && battles.length < desiredBattles) {
             return 'battle'
         }
         if (miners.length < desiredMiners) return 'ship'
@@ -218,21 +261,25 @@ export class BotAI extends Player {
 
     update(time, worldModels, pathFinding, buildUnit) {
         this.dispatchMiningShips(time, worldModels, pathFinding)
+        this.recordEnemySightings(time, worldModels)
 
         if (time >= this.retaliationUntil ||
             !worldModels.includes(this.retaliationTarget) ||
-            this.retaliationTarget?.group !== this.playerGroup ||
+            this.retaliationTarget?.group === this.group ||
             this.retaliationTarget?.health <= 0) {
             this.retaliationTarget = null
         }
         this.updateProduction(time, worldModels, buildUnit)
 
-        const playerTargets = worldModels.filter((model) =>
-            model.group === this.playerGroup &&
+        const enemyTargets = worldModels.filter((model) =>
+            typeof model.group === 'string' &&
+            model.group !== this.group &&
             model.damageable !== false &&
             model.health > 0 &&
             (model instanceof MovableModel || model instanceof BuildingModel)
         )
+        const knownEnemyLocation = [...this.knownEnemyLocations.values()]
+            .sort((first, second) => second.lastSeen - first.lastSeen)[0]
         const shots = []
         for (const ship of this.ships) {
             if (!(ship instanceof BattleModel) || !worldModels.includes(ship)) continue
@@ -242,12 +289,12 @@ export class BotAI extends Player {
                 ship.position[2] - target.position[2]
             ) <= 3
             let target = this.retaliationTarget &&
-                playerTargets.includes(this.retaliationTarget) &&
+                enemyTargets.includes(this.retaliationTarget) &&
                 isInSight(this.retaliationTarget)
                 ? this.retaliationTarget
                 : this.targetByShip.get(ship)
-            if (!target || !playerTargets.includes(target) || !isInSight(target)) {
-                target = playerTargets
+            if (!target || !enemyTargets.includes(target) || !isInSight(target)) {
+                target = enemyTargets
                     .filter(isInSight)
                     .sort((first, second) =>
                         Math.hypot(
@@ -261,10 +308,56 @@ export class BotAI extends Player {
             }
             if (!target) {
                 this.targetByShip.delete(ship)
+                if (!knownEnemyLocation) {
+                    if (this.attackOrdersByShip.has(ship)) {
+                    ship.setPath([])
+                    this.attackOrdersByShip.delete(ship)
+                    }
+                    continue
+                }
+
+                const destination = knownEnemyLocation.position
+                const previousOrder = this.attackOrdersByShip.get(ship)
+                const destinationChanged = !previousOrder ||
+                    previousOrder.target !== knownEnemyLocation.target ||
+                    Math.hypot(
+                    previousOrder.position[0] - destination[0],
+                    previousOrder.position[2] - destination[2]
+                    ) > 0.75
+                const stoppedShort = ship.path.length === 0 &&
+                    Math.hypot(
+                    ship.position[0] - destination[0],
+                    ship.position[2] - destination[2]
+                    ) > 0.75
+                if (destinationChanged || stoppedShort) {
+                    if (!pathFinding) {
+                    throw new TypeError('BotAI requires pathfinding to dispatch attack ships.')
+                    }
+                    const path = pathFinding.findPath(
+                    ship.position,
+                    destination,
+                    getStaticObstacles(worldModels),
+                    ship.collisionRadius
+                    )
+                    if (!path) {
+                    console.warn(`Bot "${this.group}" cannot create an attack path.`)
+                    this.attackOrdersByShip.delete(ship)
+                    continue
+                    }
+                    ship.setPath(path.map(([x, z]) => [x, ship.position[1], z]))
+                    this.attackOrdersByShip.set(ship, {
+                    target: knownEnemyLocation.target,
+                    position: [...destination],
+                    })
+                }
                 continue
             }
 
             this.targetByShip.set(ship, target)
+            if (this.attackOrdersByShip.has(ship)) {
+                ship.setPath([])
+                this.attackOrdersByShip.delete(ship)
+            }
             if (time < (this.nextShotByShip.get(ship) || 0)) continue
 
             ship.faceTarget(target)

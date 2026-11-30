@@ -626,7 +626,37 @@ test('engine.addModel charges the matching player or bot resource storage', asyn
     assert.equal(bot.resources.storage.hydrogen, 0)
 })
 
-test('bot adds a limited mining ship before matching the enemy battle fleet', async () => {
+test('bot scouts hostile ships and sends battle ships toward their last known location', () => {
+    const battle = mover([-8, 0, 0])
+    Object.setPrototypeOf(battle, BattleModel.prototype)
+    battle.group = 'bot'
+    const scout = mover([0, 0, 0])
+    scout.group = 'bot'
+    const enemy = mover([2, 0, 0])
+    Object.setPrototypeOf(enemy, BattleModel.prototype)
+    enemy.group = 'other-bot'
+    enemy.health = 100
+
+    const bot = new BotAI('bot', [battle, scout], 'player')
+    const worldModels = [battle, scout, enemy]
+    const pathFinding = new PathFinding()
+
+    bot.update(0, worldModels, pathFinding)
+    assert.deepEqual(bot.knownEnemyLocations.get(enemy).position, [2, 0, 0])
+    assert.ok(battle.path.length > 0)
+    assert.equal(battle.path[battle.path.length - 1][0], 2)
+
+    enemy.position = [8, 0, 0]
+    bot.update(1000, worldModels, pathFinding)
+    assert.deepEqual(bot.knownEnemyLocations.get(enemy).position, [2, 0, 0])
+
+    enemy.position = [-6, 0, 0]
+    const shots = bot.update(2000, worldModels, pathFinding)
+    assert.deepEqual(shots.map(({ target }) => target), [enemy])
+    assert.deepEqual(bot.knownEnemyLocations.get(enemy).position, [-6, 0, 0])
+})
+
+test('bot adds a limited mining ship before matching the hostile battle fleet', async () => {
     const miner = mover([-5, 0, 5])
     Object.setPrototypeOf(miner, ShipModel.prototype)
     miner.group = 'bot'
@@ -639,7 +669,7 @@ test('bot adds a limited mining ship before matching the enemy battle fleet', as
     const enemyBattles = [0, 1].map((index) => {
         const battle = mover([index, 0, 0])
         Object.setPrototypeOf(battle, BattleModel.prototype)
-        battle.group = 'player'
+        battle.group = index === 0 ? 'player' : 'other-bot'
         battle.health = 100
         return battle
     })
