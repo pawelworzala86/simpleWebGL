@@ -8,6 +8,15 @@ import { copyCollisionGeometry } from './../collisionGeometry.js'
 
 const { mat4 } = glMatrix
 
+function findCollisionNode(node){
+    if(node.name === 'collision') return node
+    for(const child of node.childrens || []){
+        const collisionNode = findCollisionNode(child)
+        if(collisionNode) return collisionNode
+    }
+    return null
+}
+
 export class ModelGLTF extends Model{
     static async create(gl,fileName){
         const model = new this(gl)
@@ -86,7 +95,13 @@ export class ModelGLTF extends Model{
             model.childrens.push(await createNode(nodeIndex))
         }
 
-        model.collisionGeometry = copyCollisionGeometry(model)
+        const collisionNode = findCollisionNode(model)
+        model.collisionGeometry = copyCollisionGeometry(
+            collisionNode ? { childrens: [collisionNode] } : model
+        )
+        if(collisionNode){
+            collisionNode.childrens = collisionNode.childrens.filter(child=>!child.geometry)
+        }
         model.calculateBBox()
         
         return model

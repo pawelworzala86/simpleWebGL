@@ -13,6 +13,7 @@ const { default: ModelGLTF } = await import('../src/webgl/model/modelGLTF.js')
 const { default: ModelJSON } = await import('../src/webgl/model/modelJSON.js')
 const { default: PanelModel } = await import('../src/webgl/model/panelModel.js')
 const { default: MovableModel } = await import('../src/webgl/model/game/movableModel.js')
+const { default: GLTFloader } = await import('../src/webgl/model/loaders/gltf.js')
 const { getStaticObstacles } = await import('../src/webgl/collision.js')
 const { default: http } = await import('../src/http.js')
 const { default: Shader } = await import('../src/webgl/shader.js')
@@ -36,6 +37,57 @@ function model(geometry, position = [0, 0, 0]) {
         bbox: { min: [-2, -2, -2], max: [2, 2, 2] },
     }
 }
+
+test('GLTF collision node overrides visual geometry, with all geometry as fallback', async () => {
+    const load = GLTFloader.load
+    const createShader = Shader.create
+    const white = Texture.createWhiteTexture
+    let gltf
+    GLTFloader.load = async () => gltf
+    Shader.create = async () => ({})
+    Texture.createWhiteTexture = () => ({})
+    const gl = {
+        POINTS: 0, LINES: 1, LINE_LOOP: 2, LINE_STRIP: 3,
+        TRIANGLES: 4, TRIANGLE_STRIP: 5, TRIANGLE_FAN: 6,
+        createBuffer: () => ({}), bindBuffer() {}, bufferData() {},
+    }
+    const triangle = () => ({
+        position: [0, 0, 0, 1, 0, 0, 0, 1, 0],
+        indices: [0, 1, 2],
+    })
+    const createGltf = collisionName => ({
+        materials: [],
+        meshes: [
+            [{ geometry: triangle(), mode: 4 }],
+            [{ geometry: triangle(), mode: 4 }],
+        ],
+        nodes: [
+            { name: 'visual', mesh: 0, translation: [10, 0, 0] },
+            { name: collisionName, mesh: 1, scale: [2, 2, 2] },
+        ],
+        scenes: [{ nodes: [0, 1] }],
+        scene: 0,
+    })
+
+    try {
+        gltf = createGltf('collision')
+        const withCollisionNode = await ModelGLTF.create(gl, 'test')
+        assert.deepEqual(withCollisionNode.collisionGeometry.position, [
+            0, 0, 0, 2, 0, 0, 0, 2, 0,
+        ])
+        assert.equal(withCollisionNode.childrens[0].childrens.length, 1)
+        assert.equal(withCollisionNode.childrens[1].childrens.length, 0)
+
+        gltf = createGltf('visual-detail')
+        const withoutCollisionNode = await ModelGLTF.create(gl, 'test')
+        assert.equal(withoutCollisionNode.collisionGeometry.position.length, 18)
+        assert.ok(withoutCollisionNode.collisionGeometry.position.includes(10))
+    } finally {
+        GLTFloader.load = load
+        Shader.create = createShader
+        Texture.createWhiteTexture = white
+    }
+})
 
 test('collision geometry copies triangles and bakes nested transforms', () => {
     const geometry = box(1, 1, 1)
