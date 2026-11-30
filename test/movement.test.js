@@ -10,6 +10,7 @@ globalThis.glMatrix = context.glMatrix
 const { default: MovableModel } = await import('../src/webgl/model/game/movableModel.js')
 const { default: ShipModel } = await import('../src/webgl/model/game/shipModel.js')
 const { default: BattleModel } = await import('../src/webgl/model/game/battleModel.js')
+const { default: SpyModel } = await import('../src/webgl/model/game/spyModel.js')
 const { default: BuildingModel } = await import('../src/webgl/model/game/buildingModel.js')
 const { default: CenterModel } = await import('../src/webgl/model/game/centerModel.js')
 const { default: ResourceModel } = await import('../src/webgl/model/game/resourceModel.js')
@@ -610,6 +611,13 @@ test('engine.addModel charges the matching player or bot resource storage', asyn
     const playerBattle = Object.create(BattleModel.prototype)
     playerBattle.group = player.name
     assert.equal(await engine.addModel(playerBattle), playerBattle)
+    assert.equal(player.resources.storage.steel, 0)
+    assert.equal(player.resources.storage.hydrogen, 0)
+
+    Object.assign(player.resources.storage, { steel: 20, hydrogen: 5 })
+    const playerSpy = Object.create(SpyModel.prototype)
+    playerSpy.group = player.name
+    assert.equal(await engine.addModel(playerSpy), playerSpy)
     assert.equal(player.resources.storage.steel, 0)
     assert.equal(player.resources.storage.hydrogen, 0)
 

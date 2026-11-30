@@ -4,6 +4,7 @@ import PanelModel from './model/panelModel.js'
 import Terrain from './model/terrain.js'
 import ShipModel from './model/game/shipModel.js'
 import BattleModel from './model/game/battleModel.js'
+import SpyModel from './model/game/spyModel.js'
 import MovableModel from './model/game/movableModel.js'
 import ResourceModel from './model/game/resourceModel.js'
 import BuildingModel from './model/game/buildingModel.js'
@@ -271,6 +272,12 @@ class Engine {
                 displayName: 'BATTLE',
                 displayRole: 'STATEK BATTLE',
                 displayClass: 'BATTLE',
+            },
+            spy: {
+                model: SpyModel,
+                displayName: 'SPY-SATELITE',
+                displayRole: 'STATEK ZWIADOWCZY',
+                displayClass: 'ZWIADOWCZA',
             },
         }
 
