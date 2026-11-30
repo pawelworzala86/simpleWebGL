@@ -22,6 +22,7 @@ export default function installCommands({
     getCanvasPixel,
     getGroundPoint,
     playerGroup = 'player',
+    isModelVisible = () => true,
 }) {
     const { vec3 } = glMatrix
 
@@ -223,7 +224,8 @@ export default function installCommands({
         const selectedModels = getSelectedModels()
 
         const [pixelX, pixelY] = getCanvasPixel(event)
-        const hit = intersect.get(pixelX, pixelY, projection, camera.getViewMatrix())
+        const hit = intersect.get(pixelX, pixelY, projection, camera.getViewMatrix(),
+            intersect.models.filter(isModelVisible))
         if (hit && typeof hit.model.group === 'string' &&
             hit.model.group !== playerGroup &&
             hit.model.damageable !== false &&

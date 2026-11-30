@@ -78,7 +78,7 @@ export class Mesh extends Scene{
         const matrix = mat4.create();
         mat4.multiply(matrix, modelMatrix, this.model)
 
-        let uniforms = Object.assign(parentUniforms,{
+        let uniforms = Object.assign({}, parentUniforms,{
             model: matrix,
         })
         uniforms = Object.assign(uniforms,activeMaterial.uniforms)

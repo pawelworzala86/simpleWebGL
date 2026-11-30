@@ -25,6 +25,8 @@ import Model from './model/model.js'
 import { getObstacleBounds, getStaticObstacles } from './collision.js'
 import { refundResources, trySpendResources } from './resources.js'
 import { createProjectile, updateProjectiles } from './projectiles.js'
+import FogOfWar from './fogOfWar.js'
+import Minimap from './minimap.js'
 
 const { mat4 } = glMatrix
 
@@ -450,6 +452,21 @@ class Engine {
 
         const pathFinding = new PathFinding()
         const renderBuffer = new RenderBuffer(gl, canvas.width, canvas.height)
+        const bounds = [ground.bbox.min[0], ground.bbox.min[2],
+            ground.bbox.max[0], ground.bbox.max[2]]
+        const fog = new FogOfWar(bounds, player.name)
+        const fogTexture = gl.createTexture()
+        gl.activeTexture(gl.TEXTURE0)
+        gl.bindTexture(gl.TEXTURE_2D, fogTexture)
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST)
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+        gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1)
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, fog.size, fog.size, 0,
+            gl.RED, gl.UNSIGNED_BYTE, fog.pixels)
+        const minimap = await Minimap.create(gl, canvas, bounds, player.name)
+        fog.update(this.models)
 
         const projection = mat4.create()
         mat4.perspectiveNO(projection, 45, canvas.width / canvas.height, 1, 100)
@@ -469,7 +486,7 @@ class Engine {
 
             gl.enable(gl.DEPTH_TEST)
             gl.depthFunc(gl.LEQUAL)
-            gl.clearColor(0.5, 0.5, 0.5, 1.0)
+            gl.clearColor(0.025, 0.045, 0.055, 1.0)
             gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
         }
 
@@ -482,6 +499,7 @@ class Engine {
             projection,
             camera,
             playerGroup: player.name,
+            isModelVisible: (model) => fog.isModelVisible(model),
         })
         const controls = new Controls(canvas, camera, selection.getSelectedModels, () => this.models)
 
@@ -497,6 +515,7 @@ class Engine {
             getCanvasPixel: selection.getCanvasPixel,
             getGroundPoint: selection.getGroundPoint,
             playerGroup: player.name,
+            isModelVisible: (model) => fog.isModelVisible(model),
         })
 
         const projectileMaterial = new DefaultMaterial(gl)
@@ -568,6 +587,16 @@ class Engine {
         let frame = 0
         let lastTime = 0
 
+        function cancelHiddenAttackOrders() {
+            for (const model of engine.models) {
+                if (model.group === player.name && model.attackTarget &&
+                    !fog.isModelVisible(model.attackTarget)) {
+                    model.setPath([])
+                    weaponCooldowns.delete(model)
+                }
+            }
+        }
+
         function animate(time) {
             const deltaTime = Math.min((time - lastTime) / 1000, 0.05)
             lastTime = time
@@ -576,28 +605,23 @@ class Engine {
             const previousPositions = new Map(engine.models
                 .filter((model) => model instanceof MovableModel || model instanceof BuildingModel)
                 .map((model) => [model, [...model.position]]))
+            cancelHiddenAttackOrders()
             controls.processInput(deltaTime)
             updateMovements(engine.models, deltaTime, centerModel, rootStats, botAIsByGroup, pathFinding)
             camera.updateFollow(deltaTime)
             //terrain.updateLOD(camera.position)
 
-            const viewMatrix = camera.getViewMatrix()
-
-            setScene(renderBuffer)
-            const uniforms = {
-                projection,
-                camera: viewMatrix,
-                lightDirection: [-0.4, 0.8, 0.35],
-                frame,
-            }
-            for (const model of engine.models) {
-                model.render(uniforms)
-            }
-
             updateProjectiles(projectiles, engine.models, previousPositions, deltaTime, (projectile, target) => {
                 botAIsByGroup.get(target.group)?.onShipHit(projectile.source, time)
                 if (target.takeDamage(projectile.damage)) removeModel(target)
             })
+
+            fog.update(engine.models)
+            cancelHiddenAttackOrders()
+            gl.activeTexture(gl.TEXTURE0)
+            gl.bindTexture(gl.TEXTURE_2D, fogTexture)
+            gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, fog.size, fog.size,
+                gl.RED, gl.UNSIGNED_BYTE, fog.pixels)
 
             for (const model of engine.models) {
                 const target = model.attackTarget
@@ -633,17 +657,36 @@ class Engine {
                 }
             }
 
-            for (const projectile of projectiles) {
-                const projectileMatrix = mat4.create()
-                mat4.fromTranslation(projectileMatrix, projectile.position)
-                projectileMesh.render(uniforms, projectileMatrix)
+            function renderWorld(targetBuffer, worldProjection, viewMatrix) {
+                setScene(targetBuffer)
+                const uniforms = {
+                    projection: worldProjection,
+                    camera: viewMatrix,
+                    lightDirection: [-0.4, 0.8, 0.35],
+                    fogTexture,
+                    fogBounds: bounds,
+                    frame,
+                }
+                for (const model of engine.models) {
+                    if (model === ground || fog.isModelVisible(model)) model.render(uniforms)
+                }
+                for (const projectile of projectiles) {
+                    const projectileMatrix = mat4.create()
+                    mat4.fromTranslation(projectileMatrix, projectile.position)
+                    projectileMesh.render(uniforms, projectileMatrix)
+                }
             }
+
+            renderWorld(renderBuffer, projection, camera.getViewMatrix())
+            renderWorld(minimap.buffer, minimap.projection, minimap.view)
+            minimap.drawMarkers(engine.models, fog)
 
             setScene(null)
             panelModel.render({
                 tex: renderBuffer.tex,
                 frame,
             })
+            minimap.present(panelModel, frame)
 
             window.requestAnimationFrame(animate)
         }

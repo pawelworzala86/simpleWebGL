@@ -428,7 +428,7 @@ test('attack orders keep the target building as a navigation obstacle', () => {
         canvas: { addEventListener: (name, handler) => { if (name === 'contextmenu') command = handler } },
         models: [ship, target],
         getSelectedModels: () => [ship],
-        intersect: { get: () => ({ model: target }) },
+        intersect: { models: [ship, target], get: () => ({ model: target }) },
         projection: null,
         camera: { getViewMatrix: () => null },
         pathFinding: new PathFinding(),

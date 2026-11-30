@@ -9,6 +9,7 @@ export default function createSelection({
     projection,
     camera,
     playerGroup = 'player',
+    isModelVisible = () => true,
 }) {
     const { mat4, vec3, vec4 } = glMatrix
     let selectedModels = []
@@ -291,7 +292,7 @@ export default function createSelection({
         const [pixelX, pixelY] = getCanvasPixel(event)
         const viewMatrix = camera.getViewMatrix()
         const buildingModels = intersect.models.filter(
-            (model) => model instanceof BuildingModel
+            (model) => model instanceof BuildingModel && isModelVisible(model)
         )
         const buildingHit = intersect.get(
             pixelX,
@@ -308,7 +309,8 @@ export default function createSelection({
             setSelectedModels([])
             return
         }
-        const hit = intersect.get(pixelX, pixelY, projection, viewMatrix)
+        const hit = intersect.get(pixelX, pixelY, projection, viewMatrix,
+            intersect.models.filter(isModelVisible))
         if (hit && typeof hit.model.group === 'string' &&
             hit.model.group !== playerGroup) return
         setSelectedModels(hit && modelsToSelect.includes(hit.model) ? [hit.model] : [])

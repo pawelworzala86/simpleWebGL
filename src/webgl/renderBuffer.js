@@ -43,7 +43,7 @@ class RenderBuffer{
         );*/
         
         if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
-            console.error("FBO incomplete");
+            throw new Error("FBO incomplete");
         }
 
         this.fbo = fbo
