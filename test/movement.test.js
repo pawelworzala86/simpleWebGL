@@ -171,6 +171,30 @@ test('crossing units cannot tunnel through one another', () => {
     assert.ok(Math.hypot(x + dx * time, z + dz * time) >= 0.68 - 1e-5)
 })
 
+test('overlapping movable ships are separated without requesting a traffic detour', () => {
+    const first = mover([0, 0, 0])
+    const second = mover([0.1, 0, 0])
+    first.setPath([[5, 0, 0]])
+    second.setPath([[-5, 0, 0]])
+    first.trafficProgressPath = first.path
+    second.trafficProgressPath = second.path
+    first.trafficWaitTime = 2
+    second.trafficWaitTime = 2
+    const firstPath = first.path
+    const secondPath = second.path
+    const pathFinding = {
+        findPath() {
+            assert.fail('Overlapping ships should be pushed apart, not rerouted')
+        },
+    }
+
+    update([first, second], 0, pathFinding)
+
+    assert.equal(sweepModels(first, first.position, first.position, second), null)
+    assert.equal(first.path, firstPath)
+    assert.equal(second.path, secondPath)
+})
+
 test('opposing units navigate around each other and a building', () => {
     const first = mover([-6, 0, 0])
     const second = mover([6, 0, 0])

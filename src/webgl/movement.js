@@ -54,6 +54,68 @@ function resolveMovementCollisions(states, plans) {
     }
 }
 
+function getHorizontalCollisionRadius(model) {
+    const bounds = model.bbox
+    const boundsRadius = bounds?.min && bounds?.max
+        ? Math.hypot(
+            Math.max(Math.abs(bounds.min[0]), Math.abs(bounds.max[0])),
+            Math.max(Math.abs(bounds.min[2]), Math.abs(bounds.max[2]))
+        )
+        : 0
+    return Math.max(model.collisionRadius || 0, boundsRadius)
+}
+
+function hasMovementIntent(model) {
+    if (model.isPlayerControlled) {
+        return Math.hypot(model.flightVelocity[0], model.flightVelocity[2]) > 1e-8
+    }
+    return !model.isGathering && model.pathIndex < model.path.length
+}
+
+function resolveMovableOverlaps(models) {
+    const recovering = new Set()
+    for (let iteration = 0; iteration < models.length; iteration++) {
+        let changed = false
+        for (let i = 0; i < models.length; i++) {
+            for (let j = i + 1; j < models.length; j++) {
+                const first = models[i]
+                const second = models[j]
+                const deltaX = second.position[0] - first.position[0]
+                const deltaZ = second.position[2] - first.position[2]
+                const distance = Math.hypot(deltaX, deltaZ)
+                const directionX = distance > 1e-8 ? deltaX / distance : 1
+                const directionZ = distance > 1e-8 ? deltaZ / distance : 0
+                const separation = getHorizontalCollisionRadius(first) +
+                    getHorizontalCollisionRadius(second) + 0.08
+                if (distance >= separation ||
+                    !sweepModels(first, first.position, first.position, second)) continue
+
+                const firstHasIntent = hasMovementIntent(first)
+                const secondHasIntent = hasMovementIntent(second)
+                const firstShare = firstHasIntent && !secondHasIntent ? 1
+                    : secondHasIntent && !firstHasIntent ? 0
+                        : 0.5
+                const correction = separation - distance
+                first.position[0] -= directionX * correction * firstShare
+                first.position[2] -= directionZ * correction * firstShare
+                second.position[0] += directionX * correction * (1 - firstShare)
+                second.position[2] += directionZ * correction * (1 - firstShare)
+                for (const model of [first, second]) {
+                    model.movementVelocity[0] = 0
+                    model.movementVelocity[1] = 0
+                    model.avoidanceAngle = 0
+                    model.avoidanceClearTime = 0
+                    model.trafficWaitTime = 0
+                    recovering.add(model)
+                }
+                changed = true
+            }
+        }
+        if (!changed) break
+    }
+    return recovering
+}
+
 function replacePath(model, path, destination) {
     model.path = path.map(([x, z]) => [x, destination[1], z])
     model.pathIndex = 0
@@ -155,10 +217,12 @@ export default function updateMovements(
 ) {
     const movableModels = models.filter((model) => model instanceof MovableModel)
     const obstacles = getStaticObstacles(models)
+    const recoveringModels = resolveMovableOverlaps(movableModels)
     for (const model of movableModels) {
         if (model.shuttleTargets?.some((target) => !models.includes(target))) {
             model.setPath([])
         }
+        if (recoveringModels.has(model)) continue
         updateBlockedPath(model, obstacles, movableModels, pathFinding, deltaTime)
         updateTrafficPath(model, movableModels, obstacles, pathFinding, deltaTime)
     }
