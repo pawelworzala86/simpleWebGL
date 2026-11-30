@@ -366,7 +366,7 @@ class Engine {
             constant: true,
         })
 
-        const ground = await this.addModel(Geometry.createGround(gl, 100, 200))
+        const ground = await this.addModel(Geometry.createGround(gl, 128, 10))
 
         const shipModel = await this.addModel(ShipModel, {
             position: [5, 0, 5],
@@ -501,7 +501,13 @@ class Engine {
             playerGroup: player.name,
             isModelVisible: (model) => fog.isModelVisible(model),
         })
-        const controls = new Controls(canvas, camera, selection.getSelectedModels, () => this.models)
+        const controls = new Controls(
+            canvas,
+            camera,
+            selection.getSelectedModels,
+            () => this.models,
+            ground.position[1] + ground.bbox.min[1]
+        )
 
         installCommands({
             canvas,
@@ -668,7 +674,7 @@ class Engine {
                     frame,
                 }
                 for (const model of engine.models) {
-                    if (model === ground || fog.isModelVisible(model)) model.render(uniforms)
+                    if (model !== ground && fog.isModelVisible(model)) model.render(uniforms)
                 }
                 for (const projectile of projectiles) {
                     const projectileMatrix = mat4.create()

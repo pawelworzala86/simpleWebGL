@@ -2,12 +2,13 @@ import MovableModel from './model/game/movableModel.js'
 import { getStaticObstacles } from './collision.js'
 
 export class Controls{
-    constructor(canvas, camera, getSelectedModels, getModels){
+    constructor(canvas, camera, getSelectedModels, getModels, floorY = null){
         let isRotating = false;
         this.camera = camera;
         this.getSelectedModels = getSelectedModels;
         this.getModels = getModels;
         this.controlledModel = null;
+        this.floorY = floorY;
         
         this.movementKeys = new Set([
             'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'ShiftLeft', 'ShiftRight',
@@ -97,7 +98,7 @@ export class Controls{
                 strafe: Number(this.keys.has('KeyD')) - Number(this.keys.has('KeyA')),
                 lift: Number(this.keys.has('KeyE')) - Number(this.keys.has('KeyQ')),
                 boost: this.keys.has('ShiftLeft') || this.keys.has('ShiftRight'),
-            }, dt, obstacles);
+            }, dt, obstacles, this.floorY);
             return;
         }
 

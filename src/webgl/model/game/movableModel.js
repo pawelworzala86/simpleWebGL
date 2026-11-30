@@ -332,7 +332,16 @@ export class MovableModel extends ModelGLTF{
         }
     }
 
-    updatePlayerFlight(input, deltaTime, obstacles = []){
+    updatePlayerFlight(input, deltaTime, obstacles = [], floorY = null){
+        if (floorY !== null && !Number.isFinite(floorY)) {
+            throw new TypeError('Floor height must be finite')
+        }
+
+        if (floorY !== null && this.position[1] < floorY) {
+            this.position[1] = floorY
+            if (this.flightVelocity[1] < 0) this.flightVelocity[1] = 0
+        }
+
         const basis = this.getFlightBasis()
         const direction = vec3.create()
         vec3.scaleAndAdd(direction, direction, basis.forward, input.forward || 0)
@@ -356,7 +365,20 @@ export class MovableModel extends ModelGLTF{
         for (let iteration = 0; iteration < 3 && remaining > 1e-8; iteration++) {
             const start = Array.from(this.position)
             const end = start.map((value, axis) => value + this.flightVelocity[axis] * remaining)
-            const hit = firstObstacleHit(start, end, obstacles, this.collisionRadius, 0.05, true)
+            let hit = firstObstacleHit(start, end, obstacles, this.collisionRadius, 0.05, true)
+            let hitFloor = false
+            if (floorY !== null && end[1] < floorY) {
+                const floorHit = {
+                    time: start[1] <= floorY
+                        ? 0
+                        : (start[1] - floorY) / (start[1] - end[1]),
+                    axis: 1,
+                }
+                if (!hit || floorHit.time < hit.time) {
+                    hit = floorHit
+                    hitFloor = true
+                }
+            }
             if (!hit) {
                 vec3.copy(this.position, end)
                 break
@@ -365,6 +387,7 @@ export class MovableModel extends ModelGLTF{
             for (let axis = 0; axis < 3; axis++) {
                 this.position[axis] = start[axis] + (end[axis] - start[axis]) * fraction
             }
+            if (hitFloor) this.position[1] = floorY
             remaining *= 1 - fraction
             this.flightVelocity[hit.axis] = 0
         }

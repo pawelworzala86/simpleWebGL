@@ -405,6 +405,23 @@ test('player flight is swept against obstacles and can fly above them', () => {
     assert.ok(highShip.position[0] > 0)
 })
 
+test('player flight collides with the ground without blocking upward movement', () => {
+    const ship = mover([0, 1, 0])
+    ship.flightVelocity[1] = -5
+    ship.updatePlayerFlight({}, 1, [], 0)
+    assert.equal(ship.position[1], 0)
+    assert.equal(ship.flightVelocity[1], 0)
+
+    ship.flightVelocity[1] = -5
+    ship.updatePlayerFlight({}, 1, [], 0)
+    assert.equal(ship.position[1], 0)
+    assert.equal(ship.flightVelocity[1], 0)
+
+    ship.flightVelocity[1] = 5
+    ship.updatePlayerFlight({}, 1, [], 0)
+    assert.ok(ship.position[1] > 0)
+})
+
 test('player flight slides along a building instead of stopping completely', () => {
     const block = obstacle(BuildingModel, [0, 0, 0])
     const ship = mover([-2, 0, -0.5])
