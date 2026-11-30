@@ -1,6 +1,5 @@
 import MovableModel from './model/game/movableModel.js'
 import BuildingModel from './model/game/buildingModel.js'
-import SpyModel from './model/game/spyModel.js'
 
 export default class FogOfWar {
     constructor(bounds, playerGroup, size = 512) {
@@ -21,7 +20,8 @@ export default class FogOfWar {
                 !(model instanceof MovableModel || model instanceof BuildingModel) ||
                 model.health <= 0) continue
 
-            const radius = model instanceof SpyModel ? 18
+            const radius = Number.isFinite(model.defines?.visionRadius)
+                ? model.defines.visionRadius
                 : model instanceof BuildingModel ? 14 : 12
             const [x, , z] = model.position
             const firstX = Math.max(0, Math.floor((x - radius - minX) / stepX))

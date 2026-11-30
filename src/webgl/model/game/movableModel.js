@@ -157,6 +157,7 @@ export class MovableModel extends ModelGLTF{
         this.gatheredResources = null
         this.gatherRequestId = 0
         this.isPlayerControlled = false
+        this.defines = {}
         this.gun = null
         this.attackTarget = null
         this.attackRange = 0
@@ -167,9 +168,15 @@ export class MovableModel extends ModelGLTF{
         this.trafficWaitTime = 0
     }
 
-    static async create(gl,name=this.modelName,scale=this.modelScale){
-        const model = await super.create(gl,name)
-        model.scale = scale
+    static async create(gl,defines = {},legacyScale = this.modelScale){
+        const settings = typeof defines === 'string'
+            ? { modelName: defines, modelScale: legacyScale }
+            : defines
+        const modelName = settings.modelName ?? this.modelName
+        const modelScale = settings.modelScale ?? this.modelScale
+        const model = await super.create(gl,modelName)
+        model.scale = modelScale
+        model.defines = { ...settings, modelName, modelScale }
         model.updateCollisionRadius()
         const GunClass = this.gunClass
         if(GunClass && GunClass.nodePattern instanceof RegExp &&
@@ -273,7 +280,7 @@ export class MovableModel extends ModelGLTF{
     }
 
     gatherResources(){
-        if (this.constructor.gather !== true || !this.resourceModel) return
+        if (this.defines.gather !== true || !this.resourceModel) return
 
         const requestId = ++this.gatherRequestId
         const resourceModel = this.resourceModel

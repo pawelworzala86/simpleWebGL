@@ -1,5 +1,4 @@
 import CenterModel from './model/game/centerModel.js'
-import BattleModel from './model/game/battleModel.js'
 import MovableModel, {
     createPathfindingObstacle,
 } from './model/game/movableModel.js'
@@ -42,7 +41,7 @@ export default function installCommands({
 
     function sendSelectedModelsToResource(resource) {
         const selectedModels = getSelectedModels().filter(
-            (model) => model.constructor.gather === true
+            (model) => model.defines?.gather === true
         )
         if (selectedModels.length === 0) {
             console.warn('No selected models can gather resources.')
@@ -138,7 +137,9 @@ export default function installCommands({
 
     function sendSelectedBattleShipsToTarget(target) {
         const selectedModels = getSelectedModels().filter((model) =>
-            model instanceof BattleModel && model.group === playerGroup
+            model instanceof MovableModel &&
+            model.defines?.canAttack === true &&
+            model.group === playerGroup
         )
         if (selectedModels.length === 0) return
 

@@ -10,7 +10,6 @@ globalThis.glMatrix = context.glMatrix
 const { default: FogOfWar } = await import('../src/webgl/fogOfWar.js')
 const { default: MovableModel } = await import('../src/webgl/model/game/movableModel.js')
 const { default: BuildingModel } = await import('../src/webgl/model/game/buildingModel.js')
-const { default: SpyModel } = await import('../src/webgl/model/game/spyModel.js')
 const { default: ResourceModel } = await import('../src/webgl/model/game/resourceModel.js')
 const { default: Uniform } = await import('../src/webgl/uniform.js')
 const { default: installCommands } = await import('../src/webgl/commands.js')
@@ -23,7 +22,8 @@ test('visibility follows living player units and buildings, not resources or ene
     const fog = new FogOfWar([-50, -50, 50, 50], 'player', 400)
     const ship = model(MovableModel, [0, 0, 0])
     const base = model(BuildingModel, [25, 0, 0])
-    const spy = model(SpyModel, [-25, 0, 0])
+    const spy = model(MovableModel, [-25, 0, 0])
+    spy.defines = { visionRadius: 18 }
     const enemy = model(MovableModel, [0, 0, 30], 'enemy')
     const resource = model(ResourceModel, [0, 0, -30])
     fog.update([ship, base, spy, enemy, resource])

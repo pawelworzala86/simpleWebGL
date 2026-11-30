@@ -1,5 +1,3 @@
-import BattleModel from './model/game/battleModel.js'
-import ShipModel from './model/game/shipModel.js'
 import MovableModel from './model/game/movableModel.js'
 import BuildingModel from './model/game/buildingModel.js'
 import CenterModel from './model/game/centerModel.js'
@@ -8,6 +6,7 @@ import { getStaticObstacles } from './collision.js'
 import { getFormationSpacing } from './collisionGeometry.js'
 import { createResourceShuttle } from './resourceShuttle.js'
 import Player from './player.js'
+import { getUnitTypes } from './game/settings.js'
 
 export class BotAI extends Player {
     constructor(group, entities = [], playerGroup = 'player') {
@@ -125,7 +124,7 @@ export class BotAI extends Player {
 
     dispatchMiningShips(time, worldModels, pathFinding) {
         const miners = this.ships.filter((ship) =>
-            ship.constructor.gather === true &&
+            ship.defines?.gather === true &&
             worldModels.includes(ship) &&
             !ship.shuttlePaths
         )
@@ -241,10 +240,19 @@ export class BotAI extends Player {
 
     getNextProductionType(worldModels) {
         const activeShips = this.ships.filter((ship) => worldModels.includes(ship))
-        const miners = activeShips.filter((ship) => ship.constructor.gather === true)
-        const battles = activeShips.filter((ship) => ship instanceof BattleModel)
+        const unitTypes = getUnitTypes()
+        const gathererType = Object.keys(unitTypes).find((type) =>
+            unitTypes[type].defines.gather === true
+        )
+        const combatType = Object.keys(unitTypes).find((type) =>
+            unitTypes[type].defines.canAttack === true
+        )
+        const miners = activeShips.filter((ship) => ship.defines?.gather === true)
+        const battles = activeShips.filter((ship) => ship.defines?.canAttack === true)
         const enemyBattles = [...this.knownEnemyLocations.keys()].filter((model) =>
-            model instanceof BattleModel && worldModels.includes(model) && model.health > 0
+            model.defines?.canAttack === true &&
+            worldModels.includes(model) &&
+            model.health > 0
         )
         const center = worldModels.find((model) =>
             model instanceof CenterModel && model.group === this.group
@@ -256,17 +264,19 @@ export class BotAI extends Player {
             : 0
         const hasEnemyContact = this.knownEnemyLocations.size > 0 ||
             this.retaliationTarget !== null
-        const desiredBattles = Math.min(
+        const desiredBattles = combatType ? Math.min(
             6,
             Math.max(3, enemyBattles.length + (hasEnemyContact ? 1 : 0))
-        )
+        ) : 0
 
-        if (miners.length === 0 && desiredMiners > 0) return 'ship'
-        if (hasEnemyContact && battles.length < enemyBattles.length) {
-            return 'battle'
+        if (miners.length === 0 && desiredMiners > 0 && gathererType) {
+            return gathererType
         }
-        if (miners.length < desiredMiners) return 'ship'
-        if (battles.length < desiredBattles) return 'battle'
+        if (hasEnemyContact && battles.length < enemyBattles.length && combatType) {
+            return combatType
+        }
+        if (miners.length < desiredMiners && gathererType) return gathererType
+        if (battles.length < desiredBattles && combatType) return combatType
         return null
     }
 
@@ -277,7 +287,7 @@ export class BotAI extends Player {
 
         const modelType = this.getNextProductionType(worldModels)
         if (!modelType) return
-        const cost = modelType === 'ship' ? ShipModel.buildCost : BattleModel.buildCost
+        const cost = getUnitTypes()[modelType]?.defines.buildCost || {}
         if (Object.entries(cost).some(([resource, amount]) =>
             this.resources.storage[resource] < amount
         )) return
@@ -348,7 +358,7 @@ export class BotAI extends Player {
         const knownEnemyLocation = [...this.knownEnemyLocations.values()]
             .sort((first, second) => second.lastSeen - first.lastSeen)[0]
         const battleShips = this.ships.filter((ship) =>
-            ship instanceof BattleModel && worldModels.includes(ship)
+            ship.defines?.canAttack === true && worldModels.includes(ship)
         )
         if (this.patrolFleetSize !== battleShips.length) {
             this.patrolFleetSize = battleShips.length

@@ -8,9 +8,7 @@ runInNewContext(readFileSync(new URL('../dist/gl-matrix-min.js', import.meta.url
 globalThis.glMatrix = context.glMatrix
 
 const { default: MovableModel } = await import('../src/webgl/model/game/movableModel.js')
-const { default: ShipModel } = await import('../src/webgl/model/game/shipModel.js')
-const { default: BattleModel } = await import('../src/webgl/model/game/battleModel.js')
-const { default: SpyModel } = await import('../src/webgl/model/game/spyModel.js')
+const { getUnitTypes } = await import('../src/webgl/game/settings.js')
 const { default: BuildingModel } = await import('../src/webgl/model/game/buildingModel.js')
 const { default: CenterModel } = await import('../src/webgl/model/game/centerModel.js')
 const { default: ResourceModel } = await import('../src/webgl/model/game/resourceModel.js')
@@ -25,6 +23,13 @@ const { firstObstacleHit } = await import('../src/webgl/collision.js')
 const { default: installCommands } = await import('../src/webgl/commands.js')
 const { createProjectile, updateProjectiles } = await import('../src/webgl/projectiles.js')
 const { sweepModels } = await import('../src/webgl/collisionGeometry.js')
+
+const unitTypes = getUnitTypes()
+
+function setUnitType(model, type) {
+    model.defines = { ...unitTypes[type].defines, unitType: type }
+    return model
+}
 
 function boxGeometry(min, max) {
     const [x0, y0, z0] = min
@@ -48,7 +53,7 @@ function mover(position, radius = 0.3) {
         turnSpeed: Math.PI * 2, shuttlePaths: null, shuttleTargets: null,
         shuttleLegIndex: 0, resourceModel: null, resourceStationIndex: null,
         isGathering: false, gatheredResources: null, gatherRequestId: 0,
-        isPlayerControlled: false, attackTarget: null, attackRange: 0,
+        isPlayerControlled: false, defines: {}, attackTarget: null, attackRange: 0,
         pathRetryTime: 0, pathBlockedWarning: false,
         trafficProgressPath: null, trafficBestDistance: 0, trafficWaitTime: 0,
         collisionGeometry: boxGeometry(
@@ -538,7 +543,7 @@ test('player flight slides along a building instead of stopping completely', () 
 
 test('attack orders keep the target building as a navigation obstacle', () => {
     const ship = mover([-5, 0, 0])
-    Object.setPrototypeOf(ship, BattleModel.prototype)
+    setUnitType(ship, 'battle')
     ship.group = 'player'
     const target = obstacle(BuildingModel, [0, 0, 0])
     Object.assign(target, { group: 'enemy', health: 100, collisionRadius: Math.SQRT2 })
@@ -589,7 +594,7 @@ test('resource shuttle routes avoid both its resource and its center', () => {
 
 test('a mining ship gathers, delivers and repeats its shuttle', async () => {
     const ship = mover([-5, 0, 5])
-    Object.setPrototypeOf(ship, ShipModel.prototype)
+    setUnitType(ship, 'ship')
     ship.group = 'player'
     const resource = obstacle(ResourceModel, [0, 0, 0])
     resource.stations = [{ index: 0, direction: [-1, 0], owner: null }]
@@ -630,7 +635,7 @@ test('multiple mining ships repeatedly share routes without getting stuck', asyn
     const reservedCenterPoints = []
     for (const ship of ships) {
         ship.group = 'player'
-        Object.setPrototypeOf(ship, ShipModel.prototype)
+        setUnitType(ship, 'ship')
         const shuttle = createResourceShuttle(ship, resource, center, pathFinding, [resource, center], {
             reservedStations, reservedResourcePoints, reservedCenterPoints,
             candidateOffsets: [0, -0.8, 0.8, -1.6, 1.6, -2.4, 2.4],
@@ -663,7 +668,7 @@ test('multiple mining ships repeatedly share routes without getting stuck', asyn
 
 test('bot mining routes include its own endpoints and other buildings', () => {
     const ship = mover([-5, 0, 5])
-    Object.setPrototypeOf(ship, ShipModel.prototype)
+    setUnitType(ship, 'ship')
     ship.group = 'bot'
     const resource = obstacle(ResourceModel, [0, 0, 0])
     resource.group = 'bot'
@@ -690,7 +695,7 @@ test('bot mining routes include its own endpoints and other buildings', () => {
 
 test('a bot mines the nearest neutral resource and can produce miners', () => {
     const ship = mover([-3, 0, 0])
-    Object.setPrototypeOf(ship, ShipModel.prototype)
+    setUnitType(ship, 'ship')
     ship.group = 'bot'
     const center = obstacle(CenterModel, [0, 0, 0])
     center.group = 'bot'
@@ -712,10 +717,10 @@ test('a bot mines the nearest neutral resource and can produce miners', () => {
 
 test('unit production costs are paid atomically from the owner storage', () => {
     const storage = { steel: 40, hydrogen: 9 }
-    assert.equal(trySpendResources(storage, BattleModel.buildCost), false)
+    assert.equal(trySpendResources(storage, unitTypes.battle.defines.buildCost), false)
     assert.deepEqual(storage, { steel: 40, hydrogen: 9 })
 
-    assert.equal(trySpendResources(storage, ShipModel.buildCost), true)
+    assert.equal(trySpendResources(storage, unitTypes.ship.defines.buildCost), true)
     assert.deepEqual(storage, { steel: 20, hydrogen: 4 })
 })
 
@@ -736,7 +741,7 @@ test('engine.addModel charges the matching player or bot resource storage', asyn
     assert.equal(player.resources.storage.steel, 100)
     assert.equal(player.resources.storage.hydrogen, 100)
 
-    const freeStartingShip = Object.create(ShipModel.prototype)
+    const freeStartingShip = setUnitType(Object.create(MovableModel.prototype), 'ship')
     freeStartingShip.group = player.name
     assert.equal(
         await engine.addModel(freeStartingShip, { chargeResources: false }),
@@ -746,33 +751,33 @@ test('engine.addModel charges the matching player or bot resource storage', asyn
     assert.equal(player.resources.storage.hydrogen, 100)
 
     Object.assign(player.resources.storage, { steel: 60, hydrogen: 15 })
-    const playerShip = Object.create(ShipModel.prototype)
+    const playerShip = setUnitType(Object.create(MovableModel.prototype), 'ship')
     playerShip.group = player.name
     await engine.addModel(playerShip)
     assert.equal(player.resources.storage.steel, 40)
     assert.equal(player.resources.storage.hydrogen, 10)
 
-    const playerBattle = Object.create(BattleModel.prototype)
+    const playerBattle = setUnitType(Object.create(MovableModel.prototype), 'battle')
     playerBattle.group = player.name
     assert.equal(await engine.addModel(playerBattle), playerBattle)
     assert.equal(player.resources.storage.steel, 0)
     assert.equal(player.resources.storage.hydrogen, 0)
 
     Object.assign(player.resources.storage, { steel: 20, hydrogen: 5 })
-    const playerSpy = Object.create(SpyModel.prototype)
+    const playerSpy = setUnitType(Object.create(MovableModel.prototype), 'spy')
     playerSpy.group = player.name
     assert.equal(await engine.addModel(playerSpy), playerSpy)
     assert.equal(player.resources.storage.steel, 0)
     assert.equal(player.resources.storage.hydrogen, 0)
 
-    const unaffordableShip = Object.create(ShipModel.prototype)
+    const unaffordableShip = setUnitType(Object.create(MovableModel.prototype), 'ship')
     unaffordableShip.group = player.name
     assert.equal(await engine.addModel(unaffordableShip), null)
     assert.equal(engine.models.includes(unaffordableShip), false)
     assert.match(engine.settings.productionMessage, /Brak surowców/)
 
     Object.assign(bot.resources.storage, { steel: 40, hydrogen: 10 })
-    const botBattle = Object.create(BattleModel.prototype)
+    const botBattle = setUnitType(Object.create(MovableModel.prototype), 'battle')
     botBattle.group = bot.group
     assert.equal(await engine.addModel(botBattle), botBattle)
     assert.equal(bot.resources.storage.steel, 0)
@@ -781,12 +786,12 @@ test('engine.addModel charges the matching player or bot resource storage', asyn
 
 test('bot scouts hostile ships and sends battle ships toward their last known location', () => {
     const battle = mover([-8, 0, 0])
-    Object.setPrototypeOf(battle, BattleModel.prototype)
+    setUnitType(battle, 'battle')
     battle.group = 'bot'
     const scout = mover([0, 0, 0])
     scout.group = 'bot'
     const enemy = mover([2, 0, 0])
-    Object.setPrototypeOf(enemy, BattleModel.prototype)
+    setUnitType(enemy, 'battle')
     enemy.group = 'other-bot'
     enemy.health = 100
 
@@ -811,17 +816,17 @@ test('bot scouts hostile ships and sends battle ships toward their last known lo
 
 test('bot balances mining and battle production using observed threats', async () => {
     const miner = mover([-5, 0, 5])
-    Object.setPrototypeOf(miner, ShipModel.prototype)
+    setUnitType(miner, 'ship')
     miner.group = 'bot'
     const secondMiner = mover([-6, 0, 5])
-    Object.setPrototypeOf(secondMiner, ShipModel.prototype)
+    setUnitType(secondMiner, 'ship')
     secondMiner.group = 'bot'
     const botBattle = mover([-7, 0, 5])
-    Object.setPrototypeOf(botBattle, BattleModel.prototype)
+    setUnitType(botBattle, 'battle')
     botBattle.group = 'bot'
     const enemyBattles = [0, 1].map((index) => {
         const battle = mover([index, 0, 0])
-        Object.setPrototypeOf(battle, BattleModel.prototype)
+        setUnitType(battle, 'battle')
         battle.group = index === 0 ? 'player' : 'other-bot'
         battle.health = 100
         return battle
@@ -848,7 +853,7 @@ test('bot balances mining and battle production using observed threats', async (
     assert.equal(bot.getNextProductionType(worldModels), 'battle')
 
     const secondBotBattle = mover([-8, 0, 5])
-    Object.setPrototypeOf(secondBotBattle, BattleModel.prototype)
+    setUnitType(secondBotBattle, 'battle')
     secondBotBattle.group = 'bot'
     bot.addEntity(secondBotBattle)
     worldModels.push(secondBotBattle)
@@ -863,7 +868,7 @@ test('bot balances mining and battle production using observed threats', async (
     })
     assert.equal(bot.getNextProductionType(worldModels), 'battle')
     const thirdBotBattle = mover([-9, 0, 5])
-    Object.setPrototypeOf(thirdBotBattle, BattleModel.prototype)
+    setUnitType(thirdBotBattle, 'battle')
     thirdBotBattle.group = 'bot'
     bot.addEntity(thirdBotBattle)
     worldModels.push(thirdBotBattle)
@@ -881,7 +886,7 @@ test('strong bots patrol the map without knowing hidden enemy positions', () => 
     center.group = 'bot'
     const battles = [[-4, 0, -4], [-6, 0, -4], [-4, 0, -6]].map((position) => {
         const ship = mover(position)
-        Object.setPrototypeOf(ship, BattleModel.prototype)
+        setUnitType(ship, 'battle')
         ship.group = 'bot'
         return ship
     })
@@ -914,7 +919,7 @@ test('weak bots do not start a search and abandoned sightings are forgotten', ()
     const center = obstacle(CenterModel, [-5, 0, -5], 0.5)
     center.group = 'bot'
     const battle = mover([0, 0, 0])
-    Object.setPrototypeOf(battle, BattleModel.prototype)
+    setUnitType(battle, 'battle')
     battle.group = 'bot'
     const enemy = mover([2, 0, 0])
     enemy.group = 'player'
@@ -938,19 +943,19 @@ test('production ignores unseen fleets and adapts to observed threats and mining
     resource.stations = [{}, {}, {}]
     const miners = Array.from({ length: 3 }, (_, index) => {
         const ship = mover([index, 0, -4])
-        Object.setPrototypeOf(ship, ShipModel.prototype)
+        setUnitType(ship, 'ship')
         ship.group = 'bot'
         return ship
     })
     const battles = Array.from({ length: 3 }, (_, index) => {
         const ship = mover([index, 0, -8])
-        Object.setPrototypeOf(ship, BattleModel.prototype)
+        setUnitType(ship, 'battle')
         ship.group = 'bot'
         return ship
     })
     const enemies = Array.from({ length: 5 }, (_, index) => {
         const ship = mover([30 + index, 0, 30])
-        Object.setPrototypeOf(ship, BattleModel.prototype)
+        setUnitType(ship, 'battle')
         ship.group = 'player'
         ship.health = 100
         return ship
@@ -984,17 +989,16 @@ test('a bot reinvests mined resources into additional miners and battle ships', 
     const center = obstacle(CenterModel, [8, 0, 0])
     center.group = 'bot'
     const miner = mover([4, 0, 4])
-    Object.setPrototypeOf(miner, ShipModel.prototype)
+    setUnitType(miner, 'ship')
     miner.group = 'bot'
     const bot = new BotAI('bot', [center, miner], 'player')
     const models = [center, resource, miner]
     const bots = new Map([['bot', bot]])
     const pathFinding = new PathFinding()
     const build = (type) => {
-        const ModelType = type === 'ship' ? ShipModel : BattleModel
-        assert.ok(trySpendResources(bot.resources.storage, ModelType.buildCost))
+        assert.ok(trySpendResources(bot.resources.storage, unitTypes[type].defines.buildCost))
         const ship = mover([10 + bot.ships.length, 0, 4])
-        Object.setPrototypeOf(ship, ModelType.prototype)
+        setUnitType(ship, type)
         ship.group = 'bot'
         models.push(ship)
         bot.addEntity(ship)
@@ -1005,12 +1009,14 @@ test('a bot reinvests mined resources into additional miners and battle ships', 
         bot.update(frame * 50, models, pathFinding, build)
         updateMovements(models, 0.05, { group: 'player' }, {}, bots, pathFinding)
         await Promise.resolve()
-        if (bot.ships.filter((ship) => ship instanceof ShipModel).length >= 2 &&
-            bot.ships.some((ship) => ship instanceof BattleModel)) break
+        if (bot.ships.filter((ship) => ship.defines.unitType === 'ship').length >= 2 &&
+            bot.ships.some((ship) => ship.defines.canAttack === true)) break
     }
-    assert.ok(bot.ships.filter((ship) => ship instanceof ShipModel).length >= 2)
-    assert.ok(bot.ships.some((ship) => ship instanceof BattleModel))
-    assert.ok(bot.ships.some((ship) => ship instanceof ShipModel && ship.shuttlePaths))
+    assert.ok(bot.ships.filter((ship) => ship.defines.unitType === 'ship').length >= 2)
+    assert.ok(bot.ships.some((ship) => ship.defines.canAttack === true))
+    assert.ok(bot.ships.some((ship) =>
+        ship.defines.unitType === 'ship' && ship.shuttlePaths
+    ))
 })
 
 test('projectiles damage the first enemy hit, not the intended target or allies', () => {

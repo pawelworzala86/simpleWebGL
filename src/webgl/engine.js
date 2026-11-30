@@ -2,9 +2,6 @@ import DefaultMaterial from './material/defaultMaterial.js'
 import Mesh from './mesh.js'
 import PanelModel from './model/panelModel.js'
 import Terrain from './model/terrain.js'
-import ShipModel from './model/game/shipModel.js'
-import BattleModel from './model/game/battleModel.js'
-import SpyModel from './model/game/spyModel.js'
 import MovableModel from './model/game/movableModel.js'
 import ResourceModel from './model/game/resourceModel.js'
 import BuildingModel from './model/game/buildingModel.js'
@@ -32,6 +29,7 @@ import {
 import FogOfWar from './fogOfWar.js'
 import Minimap from './minimap.js'
 import SpaceBackground from './spaceBackground.js'
+import { getUnitTypes, getResourceTypes } from './game/settings.js'
 
 const { mat4 } = glMatrix
 
@@ -172,12 +170,9 @@ class Engine {
         let chargedCost = null
 
         try {
-            const modelType = isModelFactory
-                ? modelOrPromise
-                : null
             const cost = chargeResources
-                ? modelType?.buildCost ||
-                    (!isModelFactory && modelOrPromise?.constructor?.buildCost)
+                ? modelOptions.defines?.buildCost ||
+                    null
                 : null
             if (cost) {
                 chargedOwner = getOwner(requestedGroup)
@@ -202,7 +197,9 @@ class Engine {
             }
 
             model = isModelFactory
-                ? await modelOrPromise.create(this.gl)
+                ? modelOptions.defines === undefined
+                    ? await modelOrPromise.create(this.gl)
+                    : await modelOrPromise.create(this.gl, modelOptions.defines)
                 : await modelOrPromise
 
             if (!(model instanceof Model)) {
@@ -216,9 +213,10 @@ class Engine {
                 model.position = position
             }
 
-            if (!chargedCost && chargeResources && model.constructor.buildCost) {
+            const modelBuildCost = model.defines?.buildCost
+            if (!chargedCost && chargeResources && modelBuildCost) {
                 chargedOwner = getOwner(model.group)
-                chargedCost = model.constructor.buildCost
+                chargedCost = modelBuildCost
                 if (!chargedOwner) {
                     throw new Error(`No resource storage found for group "${model.group}".`)
                 }
@@ -336,26 +334,7 @@ class Engine {
         const playerMaterial = new DefaultMaterial(gl)
         playerMaterial.uniforms.color = [0.55, 0.9, 0.75]
 
-        const unitTypes = {
-            ship: {
-                model: ShipModel,
-                displayName: 'KOPARKA',
-                displayRole: 'STATEK WYDOBYWCZY',
-                displayClass: 'WYDOBYWCZA',
-            },
-            battle: {
-                model: BattleModel,
-                displayName: 'BATTLE',
-                displayRole: 'STATEK BATTLE',
-                displayClass: 'BATTLE',
-            },
-            spy: {
-                model: SpyModel,
-                displayName: 'SPY-SATELITE',
-                displayRole: 'STATEK ZWIADOWCZY',
-                displayClass: 'ZWIADOWCZA',
-            },
-        }
+        const unitTypes = getUnitTypes()
 
         function findUnitSpawnPosition(unit, group) {
             const center = engine.models.find((model) =>
@@ -397,9 +376,9 @@ class Engine {
             const definition = unitTypes[type]
             if (!definition) throw new RangeError(`Unknown unit type "${type}".`)
 
-            const { model: ModelType } = definition
+            const { model: ModelType, defines } = definition
             const unitCount = engine.models.filter((candidate) =>
-                candidate.group === group && candidate instanceof ModelType
+                candidate.group === group && candidate.defines?.unitType === type
             ).length
             const material = group === player.name ? playerMaterial : botMaterial
             return engine.addModel(ModelType, {
@@ -407,6 +386,7 @@ class Engine {
                 displayName: `${definition.displayName}-${String(unitCount + 1).padStart(2, '0')}`,
                 displayRole: definition.displayRole,
                 displayClass: definition.displayClass,
+                defines: { ...defines, unitType: type },
                 group,
                 material,
                 selectable,
