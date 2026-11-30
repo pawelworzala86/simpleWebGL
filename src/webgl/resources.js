@@ -44,9 +44,9 @@ export class Resources {
     storage = {}
     constructor(){
         this.storage = new Scope({
-            energy: 0,
-            steel: 0,
-            hydrogen: 0
+            energy: 100,
+            steel: 100,
+            hydrogen: 100,
         })
     }
 }

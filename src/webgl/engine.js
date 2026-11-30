@@ -24,7 +24,11 @@ import Scope from './../red/factories/scope.js'
 import Model from './model/model.js'
 import { getStaticObstacles, firstModelHit } from './collision.js'
 import { refundResources, trySpendResources } from './resources.js'
-import { createProjectile, updateProjectiles } from './projectiles.js'
+import {
+    createProjectile,
+    hasLineOfSight,
+    updateProjectiles,
+} from './projectiles.js'
 import FogOfWar from './fogOfWar.js'
 import Minimap from './minimap.js'
 import SpaceBackground from './spaceBackground.js'
@@ -580,12 +584,21 @@ class Engine {
         }
 
         function spawnProjectile(shooter, target) {
-            if (projectiles.length >= 128) return false
-
-            const projectile = createProjectile(shooter, target)
-            if (!projectile) return false
-            projectiles.push(projectile)
-            return true
+            if (!shooter.gun) return false
+            let fired = false
+            for (const muzzlePosition of shooter.gun.getMuzzlePositions()) {
+                if (projectiles.length >= 128) break
+                if (!shooter.gun.hasLineOfSight(
+                    target, muzzlePosition, engine.models, hasLineOfSight
+                )) continue
+                const projectile = shooter.gun.createProjectile(
+                    target, muzzlePosition, createProjectile
+                )
+                if (!projectile) continue
+                projectiles.push(projectile)
+                fired = true
+            }
+            return fired
         }
 
         let frame = 0

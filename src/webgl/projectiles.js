@@ -12,25 +12,47 @@ function targetHeight(target) {
         : 0.12
 }
 
-export function createProjectile(shooter, target) {
+function targetPoint(target) {
+    return [
+        target.position[0],
+        target.position[1] + targetHeight(target),
+        target.position[2],
+    ]
+}
+
+export function hasLineOfSight(shooter, target, muzzlePosition, models) {
+    const destination = targetPoint(target)
+    if (Math.hypot(...destination.map((value, axis) => value - muzzlePosition[axis])) < 1e-8) {
+        return false
+    }
+
+    const projectile = projectileModel(projectileRadius)
+    for (const model of models) {
+        if (model === shooter || model === target || !model.collisionGeometry) continue
+        if (sweepModels(projectile, muzzlePosition, destination, model)) return false
+    }
+    return true
+}
+
+export function createProjectile(shooter, target, muzzlePosition) {
+    if (!muzzlePosition || muzzlePosition.length !== 3 ||
+        !Array.from(muzzlePosition).every(Number.isFinite)) {
+        throw new TypeError('Projectile requires a valid gun muzzle position.')
+    }
+    const destination = targetPoint(target)
     const aim = [
-        target.position[0] - shooter.position[0],
-        target.position[1] + targetHeight(target) - (shooter.position[1] + 0.12),
-        target.position[2] - shooter.position[2],
+        destination[0] - muzzlePosition[0],
+        destination[1] - muzzlePosition[1],
+        destination[2] - muzzlePosition[2],
     ]
     const distance = Math.hypot(...aim)
     if (distance < 1e-8) return null
 
     const direction = aim.map((value) => value / distance)
-    const muzzleDistance = Math.min(shooter.collisionRadius + 0.06, distance / 2)
     return {
         source: shooter,
         group: shooter.group,
-        position: [
-            shooter.position[0] + direction[0] * muzzleDistance,
-            shooter.position[1] + 0.12 + direction[1] * muzzleDistance,
-            shooter.position[2] + direction[2] * muzzleDistance,
-        ],
+        position: [...muzzlePosition],
         velocity: direction.map((value) => value * projectileSpeed),
         radius: projectileRadius,
         damage: 25,

@@ -733,6 +733,8 @@ test('engine.addModel charges the matching player or bot resource storage', asyn
         constModels: [],
         settings: { productionMessage: '' },
     })
+    assert.equal(player.resources.storage.steel, 100)
+    assert.equal(player.resources.storage.hydrogen, 100)
 
     const freeStartingShip = Object.create(ShipModel.prototype)
     freeStartingShip.group = player.name
@@ -740,7 +742,8 @@ test('engine.addModel charges the matching player or bot resource storage', asyn
         await engine.addModel(freeStartingShip, { chargeResources: false }),
         freeStartingShip
     )
-    assert.equal(player.resources.storage.steel, 0)
+    assert.equal(player.resources.storage.steel, 100)
+    assert.equal(player.resources.storage.hydrogen, 100)
 
     Object.assign(player.resources.storage, { steel: 60, hydrogen: 15 })
     const playerShip = Object.create(ShipModel.prototype)
@@ -1023,7 +1026,9 @@ test('projectiles damage the first enemy hit, not the intended target or allies'
     const target = mover([4, 0, 0])
     target.group = 'bot'
     target.health = 100
-    const projectile = createProjectile(shooter, target)
+    const projectile = createProjectile(shooter, target, [
+        shooter.position[0], shooter.position[1] + 0.12, shooter.position[2],
+    ])
     const projectiles = [projectile]
     const models = [shooter, ally, target, blocker]
     updateProjectiles(projectiles, models, new Map(), 1, (shot, hit) => {
@@ -1051,7 +1056,9 @@ test('a projectile can fly through a gap inside a model bounding box', () => {
         ],
         indices: [...geometry.indices, ...geometry.indices.map((index) => index + 8)],
     }
-    const projectiles = [createProjectile(shooter, target)]
+    const projectiles = [createProjectile(shooter, target, [
+        shooter.position[0], shooter.position[1] + 0.12, shooter.position[2],
+    ])]
     updateProjectiles(projectiles, [target], new Map(), 0.5, () => assert.fail('The shot passes through the gap'))
     assert.equal(projectiles.length, 1)
     assert.ok(projectiles[0].position[0] > target.position[0])
@@ -1063,7 +1070,9 @@ test('a fast ship can dodge a shot and shots do not home on their target', () =>
     const target = mover([4, 0, 0])
     target.group = 'bot'
     target.health = 100
-    const projectiles = [createProjectile(shooter, target)]
+    const projectiles = [createProjectile(shooter, target, [
+        shooter.position[0], shooter.position[1] + 0.12, shooter.position[2],
+    ])]
     const previous = new Map([[target, [...target.position]]])
     target.position = [4, 0, 4]
     updateProjectiles(projectiles, [shooter, target], previous, 0.5, () => {
@@ -1084,7 +1093,9 @@ test('shots remain active after their shooter or original target is removed', ()
     const other = mover([4, 0, 0])
     other.group = 'bot'
     other.health = 100
-    const projectiles = [createProjectile(shooter, target)]
+    const projectiles = [createProjectile(shooter, target, [
+        shooter.position[0], shooter.position[1] + 0.12, shooter.position[2],
+    ])]
     let hit
     updateProjectiles(projectiles, [other], new Map(), 1, (_, model) => {
         hit = model
@@ -1103,7 +1114,9 @@ test('projectiles detect fast crossing ships and collisions with building bounds
     crossing.group = 'bot'
     crossing.health = 100
     const previous = new Map([[crossing, [3, 0, -2]]])
-    const projectiles = [createProjectile(shooter, target)]
+    const projectiles = [createProjectile(shooter, target, [
+        shooter.position[0], shooter.position[1] + 0.12, shooter.position[2],
+    ])]
     let hit
     updateProjectiles(projectiles, [shooter, target, crossing], previous, 0.5, (_, model) => {
         hit = model
@@ -1113,7 +1126,9 @@ test('projectiles detect fast crossing ships and collisions with building bounds
     const building = obstacle(BuildingModel, [3, 0, 0], 0.5)
     building.group = 'bot'
     building.health = 100
-    projectiles.push(createProjectile(shooter, target))
+    projectiles.push(createProjectile(shooter, target, [
+        shooter.position[0], shooter.position[1] + 0.12, shooter.position[2],
+    ]))
     updateProjectiles(projectiles, [shooter, building, target], new Map(), 0.5, (_, model) => {
         hit = model
     })

@@ -1,6 +1,7 @@
 import ModelGLTF from './../../../webgl/model/modelGLTF.js'
 import { firstModelHit } from '../../collision.js'
 import { sweepModels } from '../../collisionGeometry.js'
+import Gun from '../guns/gun.js'
 
 const { mat4, vec3 } = glMatrix
 
@@ -115,6 +116,7 @@ export function createPathfindingObstacle(model){
 export class MovableModel extends ModelGLTF{
     static modelName = 'ship'
     static modelScale = 0.15
+    static gunClass = Gun
 
     get isMovable(){
         return true
@@ -144,6 +146,7 @@ export class MovableModel extends ModelGLTF{
         this.gatheredResources = null
         this.gatherRequestId = 0
         this.isPlayerControlled = false
+        this.gun = new this.constructor.gunClass(this)
         this.attackTarget = null
         this.attackRange = 0
         this.pathRetryTime = 0
