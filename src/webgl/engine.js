@@ -27,6 +27,7 @@ import { refundResources, trySpendResources } from './resources.js'
 import { createProjectile, updateProjectiles } from './projectiles.js'
 import FogOfWar from './fogOfWar.js'
 import Minimap from './minimap.js'
+import SpaceBackground from './spaceBackground.js'
 
 const { mat4 } = glMatrix
 
@@ -234,6 +235,7 @@ class Engine {
         this.constModels = []
 
         const panelModel = await PanelModel.create(gl, [-1.0, -1.0, 1.0, 1.0], 'panel')
+        const spaceBackground = await SpaceBackground.create(gl)
 
         this.players = []
 
@@ -486,7 +488,7 @@ class Engine {
 
             gl.enable(gl.DEPTH_TEST)
             gl.depthFunc(gl.LEQUAL)
-            gl.clearColor(0.025, 0.045, 0.055, 1.0)
+            gl.clearColor(0.006, 0.009, 0.028, 1.0)
             gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
         }
 
@@ -663,8 +665,11 @@ class Engine {
                 }
             }
 
-            function renderWorld(targetBuffer, worldProjection, viewMatrix) {
+            function renderWorld(targetBuffer, worldProjection, viewMatrix, drawStars = false) {
                 setScene(targetBuffer)
+                if (drawStars) {
+                    spaceBackground.render(worldProjection, viewMatrix)
+                }
                 const uniforms = {
                     projection: worldProjection,
                     camera: viewMatrix,
@@ -683,7 +688,7 @@ class Engine {
                 }
             }
 
-            renderWorld(renderBuffer, projection, camera.getViewMatrix())
+            renderWorld(renderBuffer, projection, camera.getViewMatrix(), true)
             renderWorld(minimap.buffer, minimap.projection, minimap.view)
             minimap.drawMarkers(engine.models, fog)
 
