@@ -75,7 +75,9 @@ export class ModelGLTF extends Model{
                     if(mode === undefined){
                         throw new RangeError(`Unsupported glTF primitive mode: ${primitive.mode}`)
                     }
-                    node.childrens.push(await Mesh.create(gl,material,geometry,mode))
+                    const mesh = await Mesh.create(gl,material,geometry,mode)
+                    mesh.name = primitive.name
+                    node.childrens.push(mesh)
                 }
             }
 

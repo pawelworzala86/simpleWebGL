@@ -113,6 +113,17 @@ export function createPathfindingObstacle(model){
     return model
 }
 
+function hasNamedGunNode(node, pattern){
+    if(typeof node.name === 'string'){
+        pattern.lastIndex = 0
+        if(pattern.test(node.name)) return true
+    }
+    for(const child of node.childrens || []){
+        if(hasNamedGunNode(child, pattern)) return true
+    }
+    return false
+}
+
 export class MovableModel extends ModelGLTF{
     static modelName = 'ship'
     static modelScale = 0.15
@@ -146,7 +157,7 @@ export class MovableModel extends ModelGLTF{
         this.gatheredResources = null
         this.gatherRequestId = 0
         this.isPlayerControlled = false
-        this.gun = new this.constructor.gunClass(this)
+        this.gun = null
         this.attackTarget = null
         this.attackRange = 0
         this.pathRetryTime = 0
@@ -160,6 +171,11 @@ export class MovableModel extends ModelGLTF{
         const model = await super.create(gl,name)
         model.scale = scale
         model.updateCollisionRadius()
+        const GunClass = this.gunClass
+        if(GunClass && GunClass.nodePattern instanceof RegExp &&
+            hasNamedGunNode(model, GunClass.nodePattern)){
+            model.gun = new GunClass(model)
+        }
         return model
     }
 

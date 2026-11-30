@@ -37,6 +37,7 @@ export class GLTFloader{
                     geometry.indices = data.data
                 }
                 return {
+                    name: meshData.name,
                     geometry,
                     material: primitive.material,
                     mode: primitive.mode

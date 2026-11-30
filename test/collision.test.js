@@ -13,6 +13,7 @@ const { default: ModelGLTF } = await import('../src/webgl/model/modelGLTF.js')
 const { default: ModelJSON } = await import('../src/webgl/model/modelJSON.js')
 const { default: PanelModel } = await import('../src/webgl/model/panelModel.js')
 const { default: MovableModel } = await import('../src/webgl/model/game/movableModel.js')
+const { default: Gun } = await import('../src/webgl/model/guns/gun.js')
 const { default: GLTFloader } = await import('../src/webgl/model/loaders/gltf.js')
 const { getStaticObstacles } = await import('../src/webgl/collision.js')
 const { default: http } = await import('../src/http.js')
@@ -82,6 +83,81 @@ test('GLTF collision node overrides visual geometry, with all geometry as fallba
         const withoutCollisionNode = await ModelGLTF.create(gl, 'test')
         assert.equal(withoutCollisionNode.collisionGeometry.position.length, 18)
         assert.ok(withoutCollisionNode.collisionGeometry.position.includes(10))
+    } finally {
+        GLTFloader.load = load
+        Shader.create = createShader
+        Texture.createWhiteTexture = white
+    }
+})
+
+test('GLTF loader preserves mesh names for named attachments', async () => {
+    const get = http.get
+    http.get = async (_url, type) => type === 'json'
+        ? {
+            bufferViews: [],
+            meshes: [{ name: 'gun.001', primitives: [{ attributes: {} }] }],
+            materials: [],
+        }
+        : new ArrayBuffer(0)
+
+    try {
+        const gltf = await GLTFloader.load({}, 'test/scene.gltf')
+        assert.equal(gltf.meshes[0][0].name, 'gun.001')
+    } finally {
+        http.get = get
+    }
+})
+
+test('movable models attach guns only when a gun-named node or mesh exists', async () => {
+    const load = GLTFloader.load
+    const createShader = Shader.create
+    const white = Texture.createWhiteTexture
+    const gl = {
+        POINTS: 0, LINES: 1, LINE_LOOP: 2, LINE_STRIP: 3,
+        TRIANGLES: 4, TRIANGLE_STRIP: 5, TRIANGLE_FAN: 6,
+        createBuffer: () => ({}), bindBuffer() {}, bufferData() {},
+    }
+    const triangle = () => ({
+        position: [0, 0, 0, 1, 0, 0, 0, 1, 0],
+        indices: [0, 1, 2],
+    })
+    const fixtures = {
+        withoutGun: {
+            materials: [],
+            meshes: [[{ geometry: triangle(), mode: 4 }]],
+            nodes: [{ name: 'hull', mesh: 0 }],
+            scenes: [{ nodes: [0] }],
+            scene: 0,
+        },
+        nodeGun: {
+            materials: [],
+            meshes: [[{ geometry: triangle(), mode: 4 }]],
+            nodes: [{ name: 'hull', mesh: 0 }, { name: 'gun.001' }],
+            scenes: [{ nodes: [0, 1] }],
+            scene: 0,
+        },
+        meshGun: {
+            materials: [],
+            meshes: [[{ name: 'gun.002', geometry: triangle(), mode: 4 }]],
+            nodes: [{ name: 'hull', mesh: 0 }],
+            scenes: [{ nodes: [0] }],
+            scene: 0,
+        },
+    }
+    class TestMovableModel extends MovableModel {}
+
+    GLTFloader.load = async (_gl, name) => fixtures[name.split('/')[0]]
+    Shader.create = async () => ({})
+    Texture.createWhiteTexture = () => ({})
+
+    try {
+        const withoutGun = await TestMovableModel.create(gl, 'withoutGun', 1)
+        const nodeGun = await TestMovableModel.create(gl, 'nodeGun', 1)
+        const meshGun = await TestMovableModel.create(gl, 'meshGun', 1)
+        assert.equal(withoutGun.gun, null)
+        assert.ok(nodeGun.gun instanceof Gun)
+        assert.ok(meshGun.gun instanceof Gun)
+        assert.equal(meshGun.gun.getMuzzlePositions().length, 1)
     } finally {
         GLTFloader.load = load
         Shader.create = createShader

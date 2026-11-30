@@ -9,7 +9,7 @@ globalThis.glMatrix = context.glMatrix
 
 const { createProjectile, hasLineOfSight } =
     await import('../src/webgl/projectiles.js')
-const { default: Gun } = await import('../models/guns/gun.js')
+const { default: Gun } = await import('../src/webgl/model/guns/gun.js')
 
 function box(x, y, z) {
     return {
