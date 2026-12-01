@@ -10,6 +10,13 @@ globalThis.glMatrix = context.glMatrix
 const { default: Minimap } = await import('../src/webgl/minimap.js')
 const { default: Camera } = await import('../src/webgl/camera.js')
 
+test('minimap viewport is anchored to the bottom-left corner', () => {
+    const minimap = Object.create(Minimap.prototype)
+    minimap.canvas = { width: 400, height: 300 }
+
+    assert.deepEqual(minimap.getViewport(), { left: 8, bottom: 8, size: 90 })
+})
+
 test('clicking the minimap moves the RTS camera to that world position', () => {
     const minimap = Object.create(Minimap.prototype)
     minimap.canvas = { width: 400, height: 300 }
@@ -39,7 +46,8 @@ test('clicks outside the minimap do not move the camera', () => {
     minimap.bounds = [-20, -10, 20, 10]
     minimap.camera = new Camera([0, 10, 10], [0, 0, 0], 'RTS')
     const target = [...minimap.camera.target]
+    const { left, bottom, size } = minimap.getViewport()
 
-    assert.equal(minimap.moveCameraTo(10, 10), false)
+    assert.equal(minimap.moveCameraTo(left + size, bottom + size / 2), false)
     assert.deepEqual([...minimap.camera.target], target)
 })

@@ -58,8 +58,7 @@ export default class Minimap {
 
     getViewport() {
         const size = Math.floor(Math.min(200, this.canvas.width * 0.24, this.canvas.height * 0.3))
-        const top = Math.min(110, Math.max(0, this.canvas.height - size))
-        return { left: this.canvas.width - size - 8, bottom: this.canvas.height - top - size, size }
+        return { left: 0, bottom: 0, size }
     }
 
     getWorldPosition(x, y) {
