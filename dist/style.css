@@ -259,6 +259,41 @@ canvas {
     clip-path: none;
 }
 
-#selectionThumbnails{
-    
+#selectionContent,
+#selectionThumbnails {
+    width: 100%;
+    min-width: 0;
+}
+
+#selectionThumbnails {
+    position: relative;
+    max-width: 100%;
+    padding: 0 4px;
+}
+
+@media (max-width: 560px) {
+    #selectionContent .selected-unit {
+        flex-wrap: wrap;
+    }
+
+    #selectionContent .unit-identity {
+        flex: 1 1 100px;
+        min-width: 0;
+    }
+
+    #selectionContent .unit-stats {
+        flex: 1 1 calc(100% - 45px);
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        min-width: 0;
+        gap: 6px;
+        margin: 9px 0 0 45px;
+        padding: 9px 0 0;
+        border-top: 1px solid rgba(102, 234, 255, .16);
+        border-left: 0;
+    }
+}
+
+#selectionPanel.is-collapsed {
+    left: 210px;
+    bottom: 1px;
 }
