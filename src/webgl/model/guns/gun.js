@@ -3,8 +3,11 @@ const { mat4, vec3 } = glMatrix
 export class Gun {
     static nodePattern = /^gun(?:\.\d+)?$/i
 
-    constructor(shooter) {
+    constructor(shooter, timeBetweenShots = 500, shotPower = 25, flightSpeed = 12) {
         this.shooter = shooter
+        this.timeBetweenShots = timeBetweenShots
+        this.shotPower = shotPower
+        this.flightSpeed = flightSpeed
     }
 
     getMuzzlePositions() {
@@ -38,7 +41,10 @@ export class Gun {
     }
 
     createProjectile(target, muzzlePosition, createProjectile) {
-        return createProjectile(this.shooter, target, muzzlePosition)
+        return createProjectile(this.shooter, target, muzzlePosition, {
+            shotPower: this.shotPower,
+            flightSpeed: this.flightSpeed,
+        })
     }
 }
 

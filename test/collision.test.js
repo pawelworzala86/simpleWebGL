@@ -159,12 +159,21 @@ test('movable models attach guns only when a gun-named node or mesh exists', asy
             modelScale: 0.5,
             gather: true,
         })
+        const configuredGun = await TestMovableModel.create(gl, {
+            modelName: 'nodeGun',
+            timeBetweenShots: 300,
+            shotPower: 40,
+            flightSpeed: 20,
+        })
         assert.equal(withoutGun.gun, null)
         assert.ok(nodeGun.gun instanceof Gun)
         assert.ok(meshGun.gun instanceof Gun)
         assert.equal(meshGun.gun.getMuzzlePositions().length, 1)
         assert.equal(configured.scale, 0.5)
         assert.equal(configured.defines.gather, true)
+        assert.equal(configuredGun.gun.timeBetweenShots, 300)
+        assert.equal(configuredGun.gun.shotPower, 40)
+        assert.equal(configuredGun.gun.flightSpeed, 20)
     } finally {
         GLTFloader.load = load
         Shader.create = createShader

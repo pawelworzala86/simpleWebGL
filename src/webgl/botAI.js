@@ -498,7 +498,7 @@ export class BotAI extends Player {
                 ...getStaticObstacles(worldModels),
                 ...worldModels.filter((other) => other instanceof MovableModel && other !== ship),
             ])
-            this.nextShotByShip.set(ship, time + 900)
+            this.nextShotByShip.set(ship, time + (ship.gun?.timeBetweenShots ?? 900))
             shots.push({ shooter: ship, target })
         }
 

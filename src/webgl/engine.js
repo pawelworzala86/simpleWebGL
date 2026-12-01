@@ -642,7 +642,9 @@ class Engine {
                 }
                 if (time < weapon.nextShot) continue
 
-                if (spawnProjectile(model, target)) weapon.nextShot = time + 500
+                if (spawnProjectile(model, target)) {
+                    weapon.nextShot = time + model.gun.timeBetweenShots
+                }
             }
 
             for (const botAI of engine.botAIs) {

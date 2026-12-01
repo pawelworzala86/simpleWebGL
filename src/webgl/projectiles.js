@@ -34,7 +34,12 @@ export function hasLineOfSight(shooter, target, muzzlePosition, models) {
     return true
 }
 
-export function createProjectile(shooter, target, muzzlePosition) {
+export function createProjectile(
+    shooter,
+    target,
+    muzzlePosition,
+    { shotPower = 25, flightSpeed = 12 } = {}
+) {
     if (!muzzlePosition || muzzlePosition.length !== 3 ||
         !Array.from(muzzlePosition).every(Number.isFinite)) {
         throw new TypeError('Projectile requires a valid gun muzzle position.')
@@ -53,9 +58,9 @@ export function createProjectile(shooter, target, muzzlePosition) {
         source: shooter,
         group: shooter.group,
         position: [...muzzlePosition],
-        velocity: direction.map((value) => value * projectileSpeed),
+        velocity: direction.map((value) => value * flightSpeed),
         radius: projectileRadius,
-        damage: 25,
+        damage: shotPower,
         remainingDistance: projectileRange,
     }
 }

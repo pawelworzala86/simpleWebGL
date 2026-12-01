@@ -87,3 +87,15 @@ test('projectiles spawn at the gun muzzle and require a clear line to the target
     const blocker = collider(box(0.2, 0.5, 0.5), [2, 0.2, 0])
     assert.equal(hasLineOfSight(shooter, target, muzzle, [shooter, blocker, target]), false)
 })
+
+test('gun settings control shot interval, power, and projectile speed', () => {
+    const shooter = { group: 'player' }
+    const target = collider(box(0.5, 0.5, 0.5), [5, 0, 0])
+    target.bbox = { min: [-0.5, -0.5, -0.5], max: [0.5, 0.5, 0.5] }
+    const gun = new Gun(shooter, 300, 40, 20)
+    const projectile = gun.createProjectile(target, [0, 0.2, 0], createProjectile)
+
+    assert.equal(gun.timeBetweenShots, 300)
+    assert.equal(projectile.damage, 40)
+    assert.equal(Math.hypot(...projectile.velocity), 20)
+})

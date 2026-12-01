@@ -181,7 +181,12 @@ export class MovableModel extends ModelGLTF{
         const GunClass = this.gunClass
         if(GunClass && GunClass.nodePattern instanceof RegExp &&
             hasNamedGunNode(model, GunClass.nodePattern)){
-            model.gun = new GunClass(model)
+            model.gun = new GunClass(
+                model,
+                settings.timeBetweenShots,
+                settings.shotPower,
+                settings.flightSpeed
+            )
         }
         return model
     }
