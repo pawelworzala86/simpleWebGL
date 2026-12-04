@@ -205,6 +205,11 @@ export function getCollisionBounds(model) {
     }
 }
 
+export function getCollisionRadius(model) {
+    const { center, radius } = boundingSphere(model)
+    return Math.hypot(...center) + radius
+}
+
 function boundingSphere(model) {
     const geometry = model.collisionGeometry
     validateGeometry(geometry)

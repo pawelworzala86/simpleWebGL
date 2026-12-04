@@ -1,6 +1,6 @@
 import ModelGLTF from './../../../webgl/model/modelGLTF.js'
 import { firstModelHit } from '../../collision.js'
-import { sweepModels } from '../../collisionGeometry.js'
+import { getCollisionRadius, sweepModels } from '../../collisionGeometry.js'
 import Gun from '../guns/gun.js'
 
 const { mat4, vec3 } = glMatrix
@@ -45,6 +45,24 @@ function getAvoidanceMovement(model, state, states, obstacles, desiredX, desired
 
         for (const other of states) {
             if (other.model === model) continue
+
+            const relativeX = state.position[0] - other.position[0]
+            const relativeZ = state.position[2] - other.position[2]
+            const relativeMovementX = (movementX - other.velocity[0]) * 1.5
+            const relativeMovementZ = (movementZ - other.velocity[1]) * 1.5
+            const movementLengthSquared =
+                relativeMovementX * relativeMovementX +
+                relativeMovementZ * relativeMovementZ
+            const closestTime = movementLengthSquared > 1e-16
+                ? Math.max(0, Math.min(1,
+                    -(relativeX * relativeMovementX +
+                        relativeZ * relativeMovementZ) / movementLengthSquared))
+                : 0
+            const closestX = relativeX + relativeMovementX * closestTime
+            const closestZ = relativeZ + relativeMovementZ * closestTime
+            const combinedRadius = state.sweepRadius + other.sweepRadius
+            if (closestX * closestX + closestZ * closestZ >
+                combinedRadius * combinedRadius) continue
 
             const hit = sweepModels(model, state.position,
                 [state.position[0] + movementX * 1.5, state.position[1], state.position[2] + movementZ * 1.5],
@@ -489,6 +507,7 @@ export class MovableModel extends ModelGLTF{
             position,
             velocity,
             radius: this.collisionRadius,
+            sweepRadius: getCollisionRadius(this),
             yielding: false,
             destination: this.isGathering ? null : destination,
             distanceToDestination: destination && !this.isGathering
