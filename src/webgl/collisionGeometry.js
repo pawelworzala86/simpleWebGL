@@ -43,7 +43,8 @@ export function copyCollisionGeometry(root) {
     return { position, indices }
 }
 
-const cache = new WeakMap()
+const trees = new WeakMap()
+const contexts = new WeakMap()
 const components = new WeakMap()
 const radii = new WeakMap()
 const validated = new WeakSet()
@@ -167,19 +168,10 @@ function componentVertices(geometry) {
 function getTree(model) {
     const geometry = model.collisionGeometry
     validateGeometry(geometry)
-    const matrix = model.model || mat4.create()
-    const scale = model.scale === undefined ? 1 : model.scale
-    const key = Array.from(matrix).join(',') + ',' + scale
-    const cached = cache.get(model)
-    if (cached && cached.geometry === geometry && cached.key === key) return cached.tree
-    const vertices = []
-    for (let i = 0; i < geometry.position.length; i += 3) {
-        const vertex = vec3.fromValues(
-            geometry.position[i], geometry.position[i + 1], geometry.position[i + 2]
-        )
-        vec3.transformMat4(vertex, vertex, matrix)
-        vertices.push(Array.from(vertex, (value) => value * scale))
-    }
+    if (trees.has(geometry)) return trees.get(geometry)
+    const vertices = Array.from({ length: geometry.position.length / 3 }, (_, index) =>
+        Array.from(geometry.position.slice(index * 3, index * 3 + 3))
+    )
     const componentData = componentVertices(geometry)
     const triangles = []
     for (let i = 0; i + 2 < geometry.indices.length; i += 3) {
@@ -193,8 +185,70 @@ function getTree(model) {
     if (!triangles.length) throw new TypeError('Collision geometry must contain non-degenerate triangles')
     const tree = buildTree(triangles)
     tree.representatives = componentData.representatives.map((index) => vertices[index])
-    cache.set(model, { geometry, key, tree })
+    trees.set(geometry, tree)
     return tree
+}
+
+function getCollisionContext(model) {
+    const tree = getTree(model)
+    const matrix = model.model || mat4.create()
+    const scale = model.scale === undefined ? 1 : model.scale
+    const cached = contexts.get(model)
+    if (cached && cached.tree === tree && cached.scale === scale &&
+        cached.matrix.length === matrix.length &&
+        cached.matrix.every((value, index) => value === matrix[index])) return cached
+
+    const context = {
+        tree,
+        matrix: Array.from(matrix),
+        scale,
+        bounds: new WeakMap(),
+        vertices: new WeakMap(),
+        triangles: new WeakMap(),
+    }
+    contexts.set(model, context)
+    return context
+}
+
+function transformVertex(context, vertex) {
+    const transformed = vec3.fromValues(vertex[0], vertex[1], vertex[2])
+    vec3.transformMat4(transformed, transformed, context.matrix)
+    return Array.from(transformed, (value) => value * context.scale)
+}
+
+function getBounds(context, node) {
+    if (context.bounds.has(node)) return context.bounds.get(node)
+    const source = node.bounds || node
+    const min = [Infinity, Infinity, Infinity]
+    const max = [-Infinity, -Infinity, -Infinity]
+    for (let corner = 0; corner < 8; corner++) {
+        const vertex = transformVertex(context, [
+            corner & 1 ? source.max[0] : source.min[0],
+            corner & 2 ? source.max[1] : source.min[1],
+            corner & 4 ? source.max[2] : source.min[2],
+        ])
+        for (let axis = 0; axis < 3; axis++) {
+            min[axis] = Math.min(min[axis], vertex[axis])
+            max[axis] = Math.max(max[axis], vertex[axis])
+        }
+    }
+    const bounds = { min, max }
+    context.bounds.set(node, bounds)
+    return bounds
+}
+
+function getVertex(context, vertex) {
+    if (!context.vertices.has(vertex)) {
+        context.vertices.set(vertex, transformVertex(context, vertex))
+    }
+    return context.vertices.get(vertex)
+}
+
+function getTriangle(context, triangle) {
+    if (!context.triangles.has(triangle)) {
+        context.triangles.set(triangle, triangle.map((vertex) => getVertex(context, vertex)))
+    }
+    return context.triangles.get(triangle)
 }
 
 export function getCollisionBounds(model) {
@@ -260,8 +314,10 @@ function sweepBoxTime(a, b, offset, motion) {
     return exit >= 0 && entry <= 1 ? entry : null
 }
 
-function sweepBoxes(a, b, offset, motion) {
-    return sweepBoxTime(a, b, offset, motion) !== null
+function sweepBoxes(a, b, offset, motion, contextA, contextB) {
+    return sweepBoxTime(
+        getBounds(contextA, a), getBounds(contextB, b), offset, motion
+    ) !== null
 }
 
 function sweepTriangles(a, b, offset, motion) {
@@ -310,12 +366,13 @@ function sweepTriangles(a, b, offset, motion) {
     return { time: Math.max(0, entry), normal }
 }
 
-function containsPoint(tree, point) {
+function containsPoint(context, point) {
+    const tree = context.tree
     const direction = [1, 0.371390676, 0.694746591]
     const distances = new Map()
     const visit = (node) => {
-        if (!sweepBoxes({ min: point, max: point }, node, [0, 0, 0],
-            direction.map((value) => value * 1e9))) return
+        if (sweepBoxTime({ min: point, max: point }, getBounds(context, node),
+            [0, 0, 0], direction.map((value) => value * 1e9)) === null) return
         if (!node.triangles) {
             visit(node.left)
             visit(node.right)
@@ -323,7 +380,7 @@ function containsPoint(tree, point) {
         }
         for (const triangle of node.triangles) {
             if (!triangle.closed) continue
-            const [a, b, c] = triangle
+            const [a, b, c] = getTriangle(context, triangle)
             const edge1 = sub(b, a)
             const edge2 = sub(c, a)
             const p = cross(direction, edge2)
@@ -369,18 +426,25 @@ export function sweepModels(moving, start, end, other, otherStart = other.positi
         ? Math.max(0, Math.min(1, -dot(relative, velocity) / speedSquared)) : 0
     if (Math.hypot(...relative.map((value, axis) => value + velocity[axis] * time)) >
         sphereA.radius + sphereB.radius + epsilon) return null
-    const a = getTree(moving)
-    const b = getTree(other)
+    const contextA = getCollisionContext(moving)
+    const contextB = getCollisionContext(other)
+    const a = contextA.tree
+    const b = contextB.tree
     const offset = start.map((value, axis) => value - otherStart[axis])
     const motion = end.map((value, axis) =>
         value - start[axis] - (otherEnd[axis] - otherStart[axis])
     )
-    if (!sweepBoxes(a, b, offset, motion)) return null
-    if (sweepBoxes(a, b, offset, [0, 0, 0])) {
-        if (a.representatives.some((vertex) => containsPoint(b, vertex.map((value, axis) => value + offset[axis]))) ||
-            b.representatives.some((vertex) => containsPoint(a, vertex.map((value, axis) => value - offset[axis])))) {
-            const centerDelta = a.min.map((value, axis) =>
-                (value + a.max[axis] - b.min[axis] - b.max[axis]) / 2 + offset[axis]
+    if (!sweepBoxes(a, b, offset, motion, contextA, contextB)) return null
+    if (sweepBoxes(a, b, offset, [0, 0, 0], contextA, contextB)) {
+        if (a.representatives.some((vertex) => containsPoint(
+            contextB, getVertex(contextA, vertex).map((value, axis) => value + offset[axis])
+        )) || b.representatives.some((vertex) => containsPoint(
+            contextA, getVertex(contextB, vertex).map((value, axis) => value - offset[axis])
+        ))) {
+            const boundsA = getBounds(contextA, a)
+            const boundsB = getBounds(contextB, b)
+            const centerDelta = boundsA.min.map((value, axis) =>
+                (value + boundsA.max[axis] - boundsB.min[axis] - boundsB.max[axis]) / 2 + offset[axis]
             )
             if (dot(centerDelta, motion) >= 0 && Math.hypot(...motion) > epsilon) return null
             return { time: 0, normal: [0, 0, 0] }
@@ -388,14 +452,22 @@ export function sweepModels(moving, start, end, other, otherStart = other.positi
     }
     let first = null
     const visit = (left, right) => {
-        const entry = sweepBoxTime(left, right, offset, motion)
+        const entry = sweepBoxTime(
+            getBounds(contextA, left), getBounds(contextB, right), offset, motion
+        )
         if (entry === null || (first && entry > first.time + epsilon)) return
         if (left.triangles && right.triangles) {
             for (const triangle of left.triangles) {
                 for (const otherTriangle of right.triangles) {
-                    const triangleEntry = sweepBoxTime(triangle.bounds, otherTriangle.bounds, offset, motion)
+                    const triangleEntry = sweepBoxTime(
+                        getBounds(contextA, triangle), getBounds(contextB, otherTriangle),
+                        offset, motion
+                    )
                     if (triangleEntry === null || (first && triangleEntry > first.time + epsilon)) continue
-                    const hit = sweepTriangles(triangle, otherTriangle, offset, motion)
+                    const hit = sweepTriangles(
+                        getTriangle(contextA, triangle), getTriangle(contextB, otherTriangle),
+                        offset, motion
+                    )
                     if (hit && (!first || hit.time < first.time)) first = hit
                 }
             }
@@ -406,7 +478,9 @@ export function sweepModels(moving, start, end, other, otherStart = other.positi
                 ? [[left.left, right], [left.right, right]]
                 : [[left, right.left], [left, right.right]]
             const candidates = pairs.map(([a, b]) => ({
-                a, b, time: sweepBoxTime(a, b, offset, motion),
+                a, b, time: sweepBoxTime(
+                    getBounds(contextA, a), getBounds(contextB, b), offset, motion
+                ),
             })).filter((candidate) => candidate.time !== null)
             candidates.sort((a, b) => a.time - b.time)
             for (const candidate of candidates) visit(candidate.a, candidate.b)
