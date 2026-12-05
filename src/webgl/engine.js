@@ -17,7 +17,6 @@ import installCommands from './commands.js'
 import updateMovements from './movement.js'
 import BotAI from './botAI.js'
 import Player from './player.js'
-import Scope from './../red/factories/scope.js'
 import Model from './model/model.js'
 import { getStaticObstacles, firstModelHit } from './collision.js'
 import { refundResources, trySpendResources } from './resources.js'
@@ -30,6 +29,7 @@ import FogOfWar from './fogOfWar.js'
 import Minimap from './minimap.js'
 import SpaceBackground from './spaceBackground.js'
 import { getUnitTypes, getResourceTypes } from './game/settings.js'
+import createGameGui from './gui.js'
 
 const { mat4 } = glMatrix
 
@@ -123,10 +123,10 @@ class Engine {
         this.botAIsByGroup = new Map()
         this.constModels = []
         this.cameras = []
-        this.settings = new Scope({
+        this.settings = {
             activeBuilding: null,
             productionMessage: '',
-        })
+        }
     }
 
     async addModel(modelOrPromise, options = {}) {
@@ -399,6 +399,7 @@ class Engine {
             this.settings.productionMessage = ''
             return buildUnit(type, player.name, true)
         }
+        if (!this.gui) this.gui = createGameGui(this)
 
         const ground = await this.addModel(Geometry.createGround(gl, 128, 10))
         const bounds = [ground.bbox.min[0], ground.bbox.min[2],
@@ -483,6 +484,7 @@ class Engine {
             playerGroup: player.name,
             isModelVisible: (model) => fog.isModelVisible(model),
         })
+        this.gui.refresh()
         const controls = new Controls(
             canvas,
             camera,
@@ -583,6 +585,7 @@ class Engine {
 
         let frame = 0
         let lastTime = 0
+        let lastGuiRefresh = -Infinity
 
         function cancelHiddenAttackOrders() {
             for (const model of engine.models) {
@@ -598,6 +601,11 @@ class Engine {
             const deltaTime = Math.min((time - lastTime) / 1000, 0.05)
             lastTime = time
             frame = (frame + 1) % 4096
+            if (time - lastGuiRefresh >= 100) {
+                engine.gui.refresh()
+                selection.refresh()
+                lastGuiRefresh = time
+            }
 
             const previousPositions = new Map(engine.models
                 .filter((model) => model instanceof MovableModel || model instanceof BuildingModel)

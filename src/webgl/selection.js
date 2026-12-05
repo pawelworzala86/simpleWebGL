@@ -18,6 +18,7 @@ export default function createSelection({
     const selectionCount = document.getElementById('selectionCount')
     const selectionThumbnails = document.getElementById('selectionThumbnails')
     const selectionContent = document.getElementById('selectionContent')
+    let selectedStatusElements = []
 
     const selectionBox = document.createElement('div')
     Object.assign(selectionBox.style, {
@@ -52,6 +53,7 @@ export default function createSelection({
     }
 
     function updateSelectionPanel() {
+        selectedStatusElements = []
         const count = selectedModels.length
         selectionPanel.hidden = count === 0
         const unitWord = count === 1
@@ -113,7 +115,7 @@ export default function createSelection({
             role.textContent = model.displayRole || 'JEDNOSTKA MOBILNA'
             const status = document.createElement('div')
             status.className = 'unit-status'
-            status.textContent = 'JEDNOSTKA POD KONTROLĄ'
+            selectedStatusElements.push({ element: status, model })
             identity.append(name, role, status)
 
             const stats = document.createElement('div')
@@ -137,6 +139,18 @@ export default function createSelection({
 
             unit.append(glyph, identity, stats)
             selectionContent.appendChild(unit)
+        }
+    }
+
+    function refresh() {
+        for (const { element, model } of selectedStatusElements) {
+            const health = Number.isFinite(model.health) &&
+                Number.isFinite(model.maxHealth) && model.maxHealth > 0
+                ? Math.ceil(model.health / model.maxHealth * 100)
+                : null
+            element.textContent = health === null
+                ? 'JEDNOSTKA POD KONTROLĄ'
+                : `SPRAWNOŚĆ ${health}%`
         }
     }
 
@@ -324,5 +338,6 @@ export default function createSelection({
         getCanvasPixel,
         getGroundPoint,
         removeModel,
+        refresh,
     }
 }

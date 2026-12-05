@@ -19,36 +19,36 @@
             <div class="system-status"><span class="status-dot"></span> SYSTEM ONLINE</div>
          </div>
          <div class="resource-list">
-            <section class="resource-card energy" aria-label="Prąd: 86 procent, produkcja plus 24 jednostki na minutę">
+            <section class="resource-card energy" aria-label="Prąd">
                <div class="resource-icon" aria-hidden="true">
                   <svg viewBox="0 0 24 24"><path d="M13.2 2.8 5.7 13h5.1l-.5 8.2L18.3 11h-5.2l.1-8.2Z"/></svg>
                </div>
                <div class="resource-info">
                   <div class="resource-label">PRĄD <span class="resource-unit">/ ENERGIA</span></div>
-                  <div class="resource-value">{{energy}}<span class="value-suffix">%</span></div>
-                  <div class="resource-meta"><span class="positive">+24</span> / min <span class="meta-separator">·</span> sieć stabilna</div>
+                  <div class="resource-value"><span id="energyValue">100</span><span class="value-suffix">%</span></div>
+                  <div class="resource-meta">STAN SIECI <span class="meta-separator">·</span> AKTYWNY</div>
                </div>
                <!--<div class="energy-meter" aria-hidden="true"><span></span></div>-->
             </section>
-            <section class="resource-card metal" aria-label="Metal: 12 480 jednostek, produkcja plus 42 na minutę">
+            <section class="resource-card metal" aria-label="Metal">
                <div class="resource-icon" aria-hidden="true">
                   <svg viewBox="0 0 24 24"><path d="m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3Z"/><path d="m4.5 7.8 7.5 4.3 7.5-4.3M12 12.1V21"/></svg>
                </div>
                <div class="resource-info">
                   <div class="resource-label">METAL <span class="resource-unit">/ STOPY</span></div>
-                  <div class="resource-value">{{steel}}</div>
-                  <div class="resource-meta"><span class="positive">+42</span> / min <span class="meta-separator">·</span> wydobycie</div>
+                  <div class="resource-value" id="steelValue">100</div>
+                  <div class="resource-meta">ZAPAS <span class="meta-separator">·</span> DOSTĘPNY</div>
                </div>
                <div class="resource-spark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
             </section>
-            <section class="resource-card hydrogen" aria-label="Wodór: 3 260 jednostek, produkcja plus 18 na minutę">
+            <section class="resource-card hydrogen" aria-label="Wodór">
                <div class="resource-icon" aria-hidden="true">
                   <svg viewBox="0 0 24 24"><path d="M12 3.2s6.3 6.7 6.3 11.1a6.3 6.3 0 0 1-12.6 0C5.7 9.9 12 3.2 12 3.2Z"/><path d="M9 15.2a3.1 3.1 0 0 0 3.1 3.1"/></svg>
                </div>
                <div class="resource-info">
                   <div class="resource-label">WODÓR <span class="resource-unit">/ PALIWO</span></div>
-                  <div class="resource-value">{{hydrogen}}</div>
-                  <div class="resource-meta"><span class="positive">+18</span> / min <span class="meta-separator">·</span> zbiorniki 64%</div>
+                  <div class="resource-value" id="hydrogenValue">100</div>
+                  <div class="resource-meta">ZAPAS <span class="meta-separator">·</span> PALIWA</div>
                </div>
                <div class="resource-spark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
             </section>
@@ -67,7 +67,7 @@
          <div id="selectionContent" class="selection-content" aria-live="polite"></div>
          <div class="hud-footer"><span>STATUS JEDNOSTKI <span class="footer-divider">/</span> PODGLĄD TAKTYCZNY</span><span>ŁĄCZE DOWODZENIA <span class="flow-line"></span> AKTYWNE</span></div>
       </aside>
-      <aside red-if="this.activeBuilding!==null" id="buildingPanel" aria-label="Produkcja jednostek">
+      <aside id="buildingPanel" aria-label="Produkcja jednostek" hidden>
          <div class="building-heading">
             <div class="building-icon" aria-hidden="true">
                <svg viewBox="0 0 24 24"><path d="M3.5 20.5h17M5.5 20.5V9.2L12 4l6.5 5.2v11.3M9 20.5v-6h6v6M8 10.5h.01M12 10.5h.01M16 10.5h.01"/></svg>
@@ -79,7 +79,7 @@
             <span class="building-status"><span class="status-dot"></span> ONLINE</span>
          </div>
          <div class="production-list" aria-label="Dostępne typy jednostek">
-            <article class="production-item" aria-label="Transporter, ship" red-click="this.addModel('ship')">
+            <button type="button" class="production-item" aria-label="Transporter, ship" data-unit-type="ship">
                <span class="production-icon" aria-hidden="true">
                   <svg viewBox="0 0 48 48"><path d="M8 29h32l-5 9H15l-7-9Z"/><path d="M17 29V17h14v12M20 17v-5h8v5M5 41h38M12 38l3 3m18-3-3 3"/></svg>
                </span>
@@ -89,8 +89,8 @@
                   <span class="production-cost">20 STALI / 5 WODORU</span>
                </span>
                <span class="production-index">01</span>
-            </article>
-            <article class="production-item battle-production" aria-label="Okręt wojenny, battle" red-click="this.addModel('battle')">
+            </button>
+            <button type="button" class="production-item battle-production" aria-label="Okręt wojenny, battle" data-unit-type="battle">
                <span class="production-icon" aria-hidden="true">
                   <svg viewBox="0 0 48 48"><path d="M5 30h38l-6 8H13l-8-8Z"/><path d="M14 30V22h20v8M19 22v-6h10v6M24 16v-5m-4 0h8M18 38l-3 4m18-4 3 4M8 43h32"/></svg>
                </span>
@@ -100,8 +100,8 @@
                   <span class="production-cost">40 STALI / 10 WODORU</span>
                </span>
                <span class="production-index">02</span>
-            </article>
-            <article class="production-item spy-production" aria-label="Spy-satelite, statek zwiadowczy" red-click="this.addModel('spy')">
+            </button>
+            <button type="button" class="production-item spy-production" aria-label="Spy-satelite, statek zwiadowczy" data-unit-type="spy">
                <span class="production-icon" aria-hidden="true">
                   <svg viewBox="0 0 48 48"><path d="m24 7 5 15-5 19-5-19 5-15Z"/><path d="m19 22-9-5-4 4 14 5m9-4 9-5 4 4-14 5M21 27h6"/></svg>
                </span>
@@ -111,9 +111,9 @@
                   <span class="production-cost">20 STALI / 5 WODORU</span>
                </span>
                <span class="production-index">03</span>
-            </article>
+            </button>
          </div>
-         <div class="building-message">{{productionMessage}}</div>
+         <div class="building-message" id="productionMessage" aria-live="polite"></div>
          <div class="building-footer"><span>LINIA PRODUKCYJNA</span><span>JEDNOSTKI <span class="flow-line"></span> GOTOWE</span></div>
       </aside>
    </body>

@@ -1,5 +1,3 @@
-import Scope from './../red/factories/scope.js'
-
 export function trySpendResources(storage, cost) {
     if (!storage || typeof storage !== 'object' ||
         !cost || typeof cost !== 'object') {
@@ -42,12 +40,12 @@ export function refundResources(storage, cost) {
 
 export class Resources {
     storage = {}
-    constructor(){
-        this.storage = new Scope({
+    constructor() {
+        this.storage = {
             energy: 100,
             steel: 100,
             hydrogen: 100,
-        })
+        }
     }
 }
 
