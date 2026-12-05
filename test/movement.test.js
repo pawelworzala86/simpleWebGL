@@ -146,6 +146,30 @@ test('replans an existing route when a building or resource appears', () => {
     }
 })
 
+test('automatic path checks respect the configured refresh interval', () => {
+    const ship = mover([-5, 0, 0])
+    ship.setPath([[5, 0, 0]])
+    const block = obstacle(BuildingModel, [0, 0, 0])
+    let pathRequests = 0
+    const pathFinding = {
+        findPath() {
+            pathRequests++
+            return [[5, 0]]
+        },
+    }
+
+    update([ship, block], 0, pathFinding)
+    assert.equal(pathRequests, 1)
+    ship.pathRetryTime = 0
+
+    update([ship, block], 0.05, pathFinding)
+    assert.equal(pathRequests, 1)
+    update([ship, block], 0.05, pathFinding)
+    update([ship, block], 0.05, pathFinding)
+    update([ship, block], 0.05, pathFinding)
+    assert.equal(pathRequests, 2)
+})
+
 test('a large step cannot tunnel through a static obstacle', () => {
     const ship = mover([-4, 0, 0])
     ship.setPath([[4, 0, 0]])

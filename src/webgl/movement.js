@@ -213,8 +213,14 @@ export default function updateMovements(
     centerModel,
     rootStats,
     botAIsByGroup,
-    pathFinding
+    pathFinding,
+    pathFindingRefresh = 200
 ) {
+    if (!Number.isFinite(pathFindingRefresh) || pathFindingRefresh <= 0) {
+        throw new RangeError('Pathfinding refresh must be greater than zero')
+    }
+
+    const pathFindingRefreshSeconds = pathFindingRefresh / 1000
     const movableModels = models.filter((model) => model instanceof MovableModel)
     const obstacles = getStaticObstacles(models)
     const recoveringModels = resolveMovableOverlaps(movableModels)
@@ -223,8 +229,17 @@ export default function updateMovements(
             model.setPath([])
         }
         if (recoveringModels.has(model)) continue
-        updateBlockedPath(model, obstacles, movableModels, pathFinding, deltaTime)
-        updateTrafficPath(model, movableModels, obstacles, pathFinding, deltaTime)
+        const previousElapsed = model.pathFindingRefreshElapsed
+        const elapsed = (previousElapsed ?? pathFindingRefreshSeconds) + deltaTime
+        if (elapsed < pathFindingRefreshSeconds) {
+            model.pathFindingRefreshElapsed = elapsed
+            continue
+        }
+
+        model.pathFindingRefreshElapsed = elapsed % pathFindingRefreshSeconds
+        const pathCheckDeltaTime = previousElapsed === undefined ? deltaTime : elapsed
+        updateBlockedPath(model, obstacles, movableModels, pathFinding, pathCheckDeltaTime)
+        updateTrafficPath(model, movableModels, obstacles, pathFinding, pathCheckDeltaTime)
     }
     const movementStates = movableModels.map((model, index) =>
         model.getMovementState(index)

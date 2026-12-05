@@ -1,7 +1,7 @@
 import DefaultMaterial from './material/defaultMaterial.js'
 import Mesh from './mesh.js'
 import Model from './model/model.js'
-import { copyCollisionGeometry } from './collisionGeometry.js'
+import { createBoundingBoxCollisionGeometry } from './collisionGeometry.js'
 
 export class Geometry {
     static async createBox(gl, size = 1.0, ModelClass = Model) {
@@ -27,8 +27,8 @@ export class Geometry {
         model.material = material
         model.geometry = geometry
         model.childrens.push(await Mesh.create(gl, material, geometry))
-        model.collisionGeometry = copyCollisionGeometry(model)
         model.calculateBBox()
+        model.collisionGeometry = createBoundingBoxCollisionGeometry(model.bbox)
 
         return model
     }

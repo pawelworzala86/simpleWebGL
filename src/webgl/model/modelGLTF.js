@@ -4,17 +4,38 @@ import GLTFloader from './loaders/gltf.js'
 import Scene from './../scene.js'
 import TexturedMaterial from './../material/texturedMaterial.js'
 import Texture from './../texture.js'
-import { copyCollisionGeometry } from './../collisionGeometry.js'
+import {
+    copyCollisionGeometry,
+    createBoundingBoxCollisionGeometry,
+} from './../collisionGeometry.js'
 
 const { mat4 } = glMatrix
 
-function findCollisionNode(node){
-    if(node.name === 'collision') return node
-    for(const child of node.childrens || []){
-        const collisionNode = findCollisionNode(child)
-        if(collisionNode) return collisionNode
+function findNodePath(node, predicate, path = []) {
+    const currentPath = [...path, node]
+    if (predicate(node)) return currentPath
+    for (const child of node.childrens || []) {
+        const foundPath = findNodePath(child, predicate, currentPath)
+        if (foundPath) return foundPath
     }
     return null
+}
+
+function createCollisionRoot(path) {
+    let subtree = path[path.length - 1]
+    for (let index = path.length - 2; index > 0; index--) {
+        const ancestor = path[index]
+        subtree = { model: ancestor.model, childrens: [subtree] }
+    }
+    return { childrens: [subtree] }
+}
+
+function removeGeometryMeshes(node) {
+    node.childrens = (node.childrens || []).filter((child) => {
+        if (child.geometry) return false
+        removeGeometryMeshes(child)
+        return true
+    })
 }
 
 export class ModelGLTF extends Model{
@@ -97,15 +118,33 @@ export class ModelGLTF extends Model{
             model.childrens.push(await createNode(nodeIndex))
         }
 
-        const collisionNode = findCollisionNode(model)
-        model.collisionGeometry = copyCollisionGeometry(
-            collisionNode ? { childrens: [collisionNode] } : model
-        )
-        if(collisionNode){
-            collisionNode.childrens = collisionNode.childrens.filter(child=>!child.geometry)
-        }
         model.calculateBBox()
-        
+        const collisionMeshPath = findNodePath(
+            model,
+            (node) => node.geometry && node.name === 'collision'
+        )
+        if (collisionMeshPath) {
+            model.collisionGeometry = copyCollisionGeometry(
+                createCollisionRoot(collisionMeshPath)
+            )
+            const collisionMesh = collisionMeshPath[collisionMeshPath.length - 1]
+            const parent = collisionMeshPath[collisionMeshPath.length - 2]
+            parent.childrens = parent.childrens.filter((child) => child !== collisionMesh)
+        } else {
+            const collisionNodePath = findNodePath(
+                model,
+                (node) => node !== model && !node.geometry && node.name === 'collision'
+            )
+            if (collisionNodePath) {
+                model.collisionGeometry = copyCollisionGeometry(
+                    createCollisionRoot(collisionNodePath)
+                )
+                removeGeometryMeshes(collisionNodePath[collisionNodePath.length - 1])
+            } else {
+                model.collisionGeometry = createBoundingBoxCollisionGeometry(model.bbox)
+            }
+        }
+
         return model
     }
 }

@@ -32,6 +32,8 @@ import { getUnitTypes, getResourceTypes } from './game/settings.js'
 import createGameGui from './gui.js'
 
 const { mat4 } = glMatrix
+const AI_REFRESH = 200
+const PATH_FINDING_REFRESH = 200
 
 export function createStartingLayout(bounds, playerCount, random = Math.random) {
     const [minX, minZ, maxX, maxZ] = bounds
@@ -586,6 +588,7 @@ class Engine {
         let frame = 0
         let lastTime = 0
         let lastGuiRefresh = -Infinity
+        let nextAIUpdate = 0
 
         function cancelHiddenAttackOrders() {
             for (const model of engine.models) {
@@ -612,7 +615,15 @@ class Engine {
                 .map((model) => [model, [...model.position]]))
             cancelHiddenAttackOrders()
             controls.processInput(deltaTime)
-            updateMovements(engine.models, deltaTime, centerModel, rootStats, botAIsByGroup, pathFinding)
+            updateMovements(
+                engine.models,
+                deltaTime,
+                centerModel,
+                rootStats,
+                botAIsByGroup,
+                pathFinding,
+                PATH_FINDING_REFRESH
+            )
             camera.updateFollow(deltaTime)
             //terrain.updateLOD(camera.position)
 
@@ -655,15 +666,18 @@ class Engine {
                 }
             }
 
-            for (const botAI of engine.botAIs) {
-                for (const shot of botAI.update(
-                    time,
-                    engine.models,
-                    pathFinding,
-                    (type, group) => buildUnit(type, group),
-                    [[ground.bbox.min[0], ground.bbox.max[0]], [ground.bbox.min[2], ground.bbox.max[2]]]
-                )) {
-                    spawnProjectile(shot.shooter, shot.target)
+            if (time >= nextAIUpdate) {
+                nextAIUpdate = time + AI_REFRESH
+                for (const botAI of engine.botAIs) {
+                    for (const shot of botAI.update(
+                        time,
+                        engine.models,
+                        pathFinding,
+                        (type, group) => buildUnit(type, group),
+                        [[ground.bbox.min[0], ground.bbox.max[0]], [ground.bbox.min[2], ground.bbox.max[2]]]
+                    )) {
+                        spawnProjectile(shot.shooter, shot.target)
+                    }
                 }
             }
 

@@ -39,7 +39,7 @@ function model(geometry, position = [0, 0, 0]) {
     }
 }
 
-test('GLTF collision node overrides visual geometry, with all geometry as fallback', async () => {
+test('GLTF uses named collision geometry and falls back to model bounds', async () => {
     const load = GLTFloader.load
     const createShader = Shader.create
     const white = Texture.createWhiteTexture
@@ -56,15 +56,15 @@ test('GLTF collision node overrides visual geometry, with all geometry as fallba
         position: [0, 0, 0, 1, 0, 0, 0, 1, 0],
         indices: [0, 1, 2],
     })
-    const createGltf = collisionName => ({
+    const createGltf = (collisionNodeName, collisionMeshName = 'visual-detail') => ({
         materials: [],
         meshes: [
-            [{ geometry: triangle(), mode: 4 }],
-            [{ geometry: triangle(), mode: 4 }],
+            [{ name: 'visual-mesh', geometry: triangle(), mode: 4 }],
+            [{ name: collisionMeshName, geometry: triangle(), mode: 4 }],
         ],
         nodes: [
             { name: 'visual', mesh: 0, translation: [10, 0, 0] },
-            { name: collisionName, mesh: 1, scale: [2, 2, 2] },
+            { name: collisionNodeName, mesh: 1, scale: [2, 2, 2] },
         ],
         scenes: [{ nodes: [0, 1] }],
         scene: 0,
@@ -79,10 +79,17 @@ test('GLTF collision node overrides visual geometry, with all geometry as fallba
         assert.equal(withCollisionNode.childrens[0].childrens.length, 1)
         assert.equal(withCollisionNode.childrens[1].childrens.length, 0)
 
+        gltf = createGltf('hitbox-node', 'collision')
+        const withNamedCollisionMesh = await ModelGLTF.create(gl, 'test')
+        assert.deepEqual(withNamedCollisionMesh.collisionGeometry.position, [
+            0, 0, 0, 2, 0, 0, 0, 2, 0,
+        ])
+        assert.equal(withNamedCollisionMesh.childrens[1].childrens.length, 0)
+
         gltf = createGltf('visual-detail')
         const withoutCollisionNode = await ModelGLTF.create(gl, 'test')
-        assert.equal(withoutCollisionNode.collisionGeometry.position.length, 18)
-        assert.ok(withoutCollisionNode.collisionGeometry.position.includes(10))
+        assert.equal(withoutCollisionNode.collisionGeometry.position.length, 24)
+        assert.ok(withoutCollisionNode.collisionGeometry.position.includes(11))
     } finally {
         GLTFloader.load = load
         Shader.create = createShader
@@ -226,10 +233,12 @@ test('all bundled model loaders initialize independent collision geometry', asyn
             loadedModels.meteors, [0, 0, 0]))
         const json = await ModelJSON.create(gl, 'box')
         assert.notEqual(json.collisionGeometry.position, json.geometry.position)
-        assert.deepEqual(json.collisionGeometry.indices, json.geometry.indices)
+        assert.equal(json.collisionGeometry.position.length, 24)
+        assert.equal(json.collisionGeometry.indices.length, 36)
         const panel = await PanelModel.create(gl, [-1, -1, 1, 1])
-        assert.deepEqual(panel.collisionGeometry.position, panel.geometry.position)
         assert.notEqual(panel.collisionGeometry.position, panel.geometry.position)
+        assert.equal(panel.collisionGeometry.position.length, 24)
+        assert.equal(panel.collisionGeometry.indices.length, 36)
     } finally {
         http.get = get
         Shader.create = createShader

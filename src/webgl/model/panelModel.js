@@ -2,7 +2,7 @@ import http from './../../http.js'
 import Mesh from './../mesh.js'
 import Model from './model.js'
 import DefaultMaterial from './../material/defaultMaterial.js'
-import { copyCollisionGeometry } from './../collisionGeometry.js'
+import { createBoundingBoxCollisionGeometry } from './../collisionGeometry.js'
 
 export class PanelModel extends Model{
     static async create(gl,geom){
@@ -21,7 +21,8 @@ export class PanelModel extends Model{
 
         const mesh = await Mesh.create(gl,model.material,geometry)
         model.childrens.push(mesh)
-        model.collisionGeometry = copyCollisionGeometry(model)
+        model.calculateBBox()
+        model.collisionGeometry = createBoundingBoxCollisionGeometry(model.bbox)
 
         return model
     }

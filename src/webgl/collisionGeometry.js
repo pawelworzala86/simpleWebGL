@@ -43,6 +43,30 @@ export function copyCollisionGeometry(root) {
     return { position, indices }
 }
 
+export function createBoundingBoxCollisionGeometry(bbox) {
+    if (!bbox?.min || !bbox?.max ||
+        ![...bbox.min, ...bbox.max].every(Number.isFinite) ||
+        bbox.min.some((value, axis) => value > bbox.max[axis])) {
+        throw new TypeError('Model requires finite collision bounds')
+    }
+
+    const [minX, minY, minZ] = bbox.min
+    const [maxX, maxY, maxZ] = bbox.max
+    return {
+        position: [
+            minX, minY, minZ, maxX, minY, minZ,
+            maxX, maxY, minZ, minX, maxY, minZ,
+            minX, minY, maxZ, maxX, minY, maxZ,
+            maxX, maxY, maxZ, minX, maxY, maxZ,
+        ],
+        indices: [
+            0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7,
+            0, 3, 7, 0, 7, 4, 1, 2, 6, 1, 6, 5,
+            0, 1, 5, 0, 5, 4, 3, 2, 6, 3, 6, 7,
+        ],
+    }
+}
+
 const trees = new WeakMap()
 const contexts = new WeakMap()
 const components = new WeakMap()
